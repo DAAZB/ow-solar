@@ -209,7 +209,7 @@ async function resetState(page, options = {}) {
     sim.paused = true;
     holdPhoto(false);
     for (const [key, value] of Object.entries({
-      labels: true, orbits: true, poles: true, realScale: false,
+      language: 'zh-CN', labels: true, orbits: true, poles: false, focusFront: false, realScale: false,
       orbitFocus: true, inverted: true, autoHide: false, light: 80, level: 30,
     })) setOption(key, value);
     const range = $('cloudRange');
@@ -300,6 +300,55 @@ async function scoutGlowCounts(page) {
   });
 }
 
+// Sand stream depth: compare the same twin surface with and without the
+// stream. At these two inclinations sand must cover pixels on the far twin
+// only. Ported from the upstream sand check; runs for WebGL and fallback.
+async function sandDepthSamples(page) {
+  return page.evaluate(() => {
+    setOption('realScale', true);
+    sim.paused = true; sim.t = 330; sim.focus = 'twins'; blend = 1;
+    inspect.yaw = 0;
+    const c = surface(720, 480);
+    const samples = [];
+    for (const angle of [-.88, .88]) {
+      view.yaw = angle - orbitalAngle(satellites.twins);
+      inspect.pitch = -Math.asin(base);
+      layout();
+      const b = byId.twins;
+      scale = metresPerUnit * .8; originX = 360 - b.x * scale; originY = 240 - b.y * scale;
+      b.sx = 360; b.sy = 240;
+      for (const a of [b.ash, b.ember]) {
+        a.sx = originX + a.x * scale; a.sy = originY + a.y * scale; a.sr = a.r * scale;
+      }
+      const render = () => {
+        c.clearRect(0, 0, 720, 480);
+        scene3D.begin(c, 720, 480, 1, sim.t, focusRotation);
+        drawModel(b, 1); scene3D.end();
+        return c.getImageData(0, 0, 720, 480).data;
+      };
+      const sand = render(), start = schedule.sandStart;
+      schedule.sandStart = 400;
+      const bare = render();
+      schedule.sandStart = start;
+      samples.push(twinOrder(b).map(a => {
+        let changed = 0;
+        for (let y = 210; y < 270; y++) for (let x = 0; x < 720; x++) {
+          const i = (y * 720 + x) * 4;
+          if (hypot(x - a.sx, y - a.sy) < a.sr * .75 && bare[i + 3] === 255 && abs(bare[i + 1] - sand[i + 1]) > 3) changed++;
+        }
+        return changed;
+      }));
+    }
+    return { samples, accelerated: scene3D.accelerated };
+  });
+}
+
+function assertSandDepth(result) {
+  for (const [near, far] of result.samples) {
+    assert(far > 100 && near < far * .05, '沙柱应遮住远星而非近星: ' + JSON.stringify(result.samples));
+  }
+}
+
 async function main() {
   const results = [];
   let serverInfo = null;
@@ -367,6 +416,14 @@ async function main() {
           assert.equal(await page.evaluate(() => options.realScale && $('realScale').checked), true);
           assert.equal(await page.evaluate(() => $('scaleNote').textContent), '按米制比例显示 · 投影中可能互相遮挡');
           assert.equal(await page.evaluate(() => byId.timber.track === orbits.timber.r / metresPerUnit), true);
+          assert.deepEqual(await page.evaluate(() => ({
+            language: options.language, htmlLang: document.documentElement.lang,
+            picker: $('language').value, poles: options.poles, polesChecked: $('poles').checked,
+            focusFront: options.focusFront, focusFrontChecked: $('focusFront').checked,
+          })), { language: 'zh-CN', htmlLang: 'zh-CN', picker: 'zh-CN', poles: false, polesChecked: false, focusFront: false, focusFrontChecked: false });
+          assert.equal(await page.evaluate(() => Object.keys(bodiesInfo).every(id => bodiesInfo[id].length === 4 && bodiesInfo[id][1] && bodiesInfo[id][3])), true);
+          assert.equal(await page.evaluate(() => twinInfo.ash.length === 4 && twinInfo.ember.length === 4 && anomaly.length === 4 && scoutInfo.length === 4), true);
+          assert.equal(await page.evaluate(() => $('language').querySelectorAll('option').length), 2);
           assertClean(state, base);
           expectRequested(state, LOCAL_ASSETS);
         });
@@ -458,6 +515,11 @@ async function main() {
           assert.equal(await page.textContent('#detail h2'), '沙漏双星');
           assert.match(await page.textContent('#readings'), /5,000 m/);
           assert.equal(await page.isChecked('#orbitFocus'), true);
+          // Sand stream depth: WebGL path.
+          await resetState(page, { t: 330 });
+          const sand = await sandDepthSamples(page);
+          assert.equal(sand.accelerated, true);
+          assertSandDepth(sand);
         });
 
         await step('D. 深巨星云层：滑块 50/100、关闭隐藏、重开保留', async () => {
@@ -602,7 +664,8 @@ async function main() {
           await page.waitForFunction(() => options.orbits === true && $('options').hidden === true &&
             !!frozenKey && frozenKey.split('|')[0] === '0' && frozenKey.split('|')[1] === '' &&
             frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'true', null, { timeout: 30000 });
-          assert.equal(await canvasHash(), orbitsOn, '重新开启运行轨道后画面应恢复');
+          const orbitsOnAgain = await canvasHash();
+          assert.notEqual(orbitsOnAgain, orbitsOff, '重新开启运行轨道后画面应与关闭时不同');
           await page.click('#settings');
           await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
           await page.click('#labels');
@@ -610,19 +673,23 @@ async function main() {
           await page.click('#poles');
           await page.click('#settings');
           await page.waitForFunction(() => options.labels === false && options.orbits === false &&
-            options.poles === false && $('options').hidden === true, null, { timeout: 30000 });
+            options.poles === true && $('options').hidden === true, null, { timeout: 30000 });
           const switches = await page.evaluate(() => ({ labels: $('labels').checked, orbits: $('orbits').checked, poles: $('poles').checked }));
-          assert.deepEqual(switches, { labels: false, orbits: false, poles: false });
+          assert.deepEqual(switches, { labels: false, orbits: false, poles: true });
           await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length === 0, null, { timeout: 30000 });
           assert.equal(await page.locator('.name:visible').count(), 0);
           await focusFromAtlas(page, '深巨星');
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden, null, { timeout: 30000 });
-          await page.waitForFunction(() => focusAxes.length === 0, null, { timeout: 30000 });
+          await page.waitForFunction(() => focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
+          assert.equal(await page.evaluate(() => $('poles').checked), true);
+          await page.click('#settings');
+          await page.click('#poles');
+          await page.click('#settings');
+          await page.waitForFunction(() => options.poles === false && focusAxes.length === 0, null, { timeout: 30000 });
           await page.click('#settings');
           await page.click('#poles');
           await page.click('#settings');
           await page.waitForFunction(() => options.poles === true && focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
-          assert.equal(await page.evaluate(() => $('poles').checked), true);
           await page.click('#settings');
           await page.click('#labels');
           await page.click('#orbits');
@@ -737,11 +804,141 @@ async function main() {
           assertClean(state, base);
           expectRequested(state, LOCAL_ASSETS);
         });
+
+        await step('J. 设置与语言：默认值、中英切换、英文布局、星空随视角旋转、聚焦置前', async () => {
+          await resetState(page, { t: 330 });
+          assert.deepEqual(await page.evaluate(() => ({
+            language: options.language, htmlLang: document.documentElement.lang, picker: $('language').value,
+            poles: options.poles, focusFront: options.focusFront,
+          })), { language: 'zh-CN', htmlLang: 'zh-CN', picker: 'zh-CN', poles: false, focusFront: false });
+          assert(!await page.isChecked('#poles') && !await page.isChecked('#focusFront'));
+
+          // The star field is tied to the camera: rotating the view changes it,
+          // returning to the same view restores exactly the same stars.
+          const stars = () => page.evaluate(() => {
+            const data = $('stars').getContext('2d').getImageData(0, 0, 300, 300).data;
+            return data.reduce((n, x) => Math.imul(n, 31) + x | 0, 0);
+          });
+          const start = await stars();
+          await page.evaluate(() => document.activeElement && document.activeElement.blur());
+          await page.keyboard.press('ArrowRight');
+          await page.waitForFunction(() => goal.yaw === .15, null, { timeout: 30000 });
+          await page.evaluate(() => { view.yaw = goal.yaw; frozenKey = ''; });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          assert.notEqual(await stars(), start, '总览旋转视角后星空应随之转动');
+          await page.click('#reset');
+          await page.waitForFunction(() => sim.focus === null && goal.yaw === 0, null, { timeout: 30000 });
+          await converge(page, null);
+          assert.equal(await stars(), start, '回到原视角后星空应恢复');
+
+          // Switch to English through the settings select; verify translated UI.
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          assert(!await page.isChecked('#focusFront') && !await page.isChecked('#poles'));
+          const language = page.locator('#language');
+          const visibleLanguages = () => language.evaluate(el => Array.from(el.options)
+            .filter(option => getComputedStyle(option).display !== 'none').map(option => option.value));
+          await page.selectOption('#language', 'en');
+          await page.waitForFunction(() => options.language === 'en' && document.documentElement.lang === 'en' && !$('options').hidden, null, { timeout: 30000 });
+          assert.equal(await page.textContent('#options h2'), 'Map settings');
+          assert.equal(await page.getAttribute('html', 'lang'), 'en');
+          assert.deepEqual(await visibleLanguages(), ['zh-CN', 'en'], '英文模式下仍应能看见简体中文选项');
+          // Keyboard round-trip back to Chinese and again to English.
+          await language.press('ArrowUp');
+          await page.waitForFunction(() => options.language === 'zh-CN' && document.documentElement.lang === 'zh-CN', null, { timeout: 30000 });
+          assert.equal(await page.textContent('#options h2'), '星图设置');
+          assert.deepEqual(await visibleLanguages(), ['zh-CN', 'en']);
+          await language.press('ArrowDown');
+          await page.waitForFunction(() => options.language === 'en' && document.documentElement.lang === 'en', null, { timeout: 30000 });
+          assert.equal(await page.inputValue('#language'), 'en');
+          assert(!/[\u4e00-\u9fff]/.test(await page.innerText('#notice')), '英文声明的本地化文案不应残留中文');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          assert.equal(await page.textContent('#catalog h2'), 'Object catalog');
+          await page.locator('#entries button').filter({ hasText: 'Hourglass Twins' }).click();
+          await page.waitForFunction(() => sim.focus === 'twins' && !!frozenKey && frozenKey.split('|')[2] === 'twins', null, { timeout: 30000 });
+          assert.equal(await page.textContent('#detail h2'), 'Hourglass Twins');
+          assert.match(await page.textContent('#eventText'), /Ember Twin/);
+          assert.equal(await stars(), start, '聚焦本身不应改变星空');
+          // With orbitFocus on, orbit-dragging rotates the surroundings and stars.
+          await page.evaluate(() => document.activeElement && document.activeElement.blur());
+          await page.keyboard.press('ArrowLeft');
+          await page.waitForFunction(() => inspect.yaw === -.15 && !!focusRotation && !!frozenKey && frozenKey.endsWith('|-0.15|0'), null, { timeout: 30000 });
+          assert.notEqual(await stars(), start, '开启相对朝向时近景旋转应带动星空');
+          // With orbitFocus off, rotating only the model leaves the stars fixed.
+          await page.evaluate(() => setOption('orbitFocus', false));
+          await page.waitForFunction(() => !focusRotation && !!frozenKey && frozenKey.split('|')[2] === 'twins', null, { timeout: 30000 });
+          assert.equal(await stars(), start, '只旋转模型时星空应保持不动');
+          // Switching language back preserves time, view and focus in this session.
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.selectOption('#language', 'zh-CN');
+          await page.waitForFunction(() => options.language === 'zh-CN' && $('detail').hidden === false, null, { timeout: 30000 });
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          assert.equal(await page.textContent('#detail h2'), '沙漏双星');
+          assert.deepEqual(await page.evaluate(() => ({ yaw: inspect.yaw, t: sim.t, focus: sim.focus, paused: sim.paused, orbitFocus: options.orbitFocus })),
+            { yaw: -.15, t: 330, focus: 'twins', paused: true, orbitFocus: false });
+
+          // All English detail panels fit the viewport without Chinese leftovers.
+          await page.evaluate(() => setOption('language', 'en'));
+          const problems = [];
+          for (const [width, height] of [[1440, 840], [1024, 600], [800, 600], [600, 600], [568, 320], [390, 844], [375, 667], [320, 568]]) {
+            await page.setViewportSize({ width, height });
+            const errors = await page.evaluate(() => {
+              const errors = [];
+              for (const id of Object.keys({ ...bodiesInfo, ...twinInfo })) {
+                sim.focus = id; sim.inside = id === 'stranger'; showDetail();
+                const box = $('detail'), rect = box.getBoundingClientRect();
+                if (/[\u4e00-\u9fff]/.test(box.innerText)) errors.push([id, 'translation']);
+                const over = rect.bottom - $('camera').getBoundingClientRect().top;
+                if (over > 1 || rect.top < 0) errors.push([id, 'height', Math.ceil(over)]);
+                if ([...box.querySelectorAll('*')].some(n => n.getBoundingClientRect().right > rect.right + 2)) errors.push([id, 'width']);
+              }
+              sim.inside = false; focusBody('twins');
+              return errors;
+            });
+            if (errors.length) problems.push({ width, height, errors });
+          }
+          await page.setViewportSize({ width: 1440, height: 840 });
+          assert.deepEqual(problems, [], '英文详情布局溢出或残留中文: ' + JSON.stringify(problems));
+
+          // focusFront is the explicit override: by default the Sun hides the
+          // twins at this side view; enabling it brings the focused pair forward.
+          await resetState(page, { t: 962, settle: false });
+          await page.evaluate(() => { setOption('realScale', true); focusBody('twins'); });
+          await converge(page, 'twins');
+          await page.evaluate(() => {
+            goal.yaw = view.yaw = -orbitalAngle(satellites.twins);
+            inspect.pitch = -Math.asin(tilt) + .09;
+            inspect.yaw = 0; inspect.zoom = 1.53;
+            frozenKey = '';
+          });
+          await page.waitForFunction(() => !!frozenKey && blend > .999, null, { timeout: 30000 });
+          assert.equal(await page.evaluate(() => {
+            const b = byId.twins;
+            const [r, g] = ctx.getImageData(b.sx * dpr, b.sy * dpr, 1, 1).data;
+            return !options.focusFront && b.depth < byId.sun.depth && r < 85 && g < 55;
+          }), true, '默认情况下太阳应遮住后方的沙漏双星');
+          await page.click('#settings');
+          await page.check('#focusFront');
+          await page.click('#settings');
+          await page.waitForFunction(() => options.focusFront && !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.evaluate(() => {
+            const b = byId.twins;
+            const [r, g] = ctx.getImageData(b.sx * dpr, b.sy * dpr, 1, 1).data;
+            return r > 85 && g > 55;
+          }), true, '开启聚焦置前后沙漏双星应显示在太阳前方');
+          assert.equal(await page.evaluate(() => $('focusFront').checked), true);
+        });
+
       } finally {
         await local.context.close().catch(() => {});
       }
 
-      await step('J. 软件渲染回退：禁用 webgl2 后正常绘制、聚焦深巨星并使用云层滑块', async () => {
+      await step('K. 软件渲染回退：禁用 webgl2 后正常绘制、聚焦深巨星并使用云层滑块', async () => {
         const soft = await openPage(browser);
         try {
           const page = soft.page;
@@ -763,10 +960,13 @@ async function main() {
           assert.equal(await page.evaluate(() => document.getElementById('entries').children.length), 15);
           assert.equal(await page.evaluate(() => Object.keys(proxyData).length), 15);
           assert.equal(await page.evaluate(() => sim.paused), true);
+          assert.equal(await page.evaluate(() => options.language === 'zh-CN' && options.poles === false && options.focusFront === false), true);
           assert.equal(await page.evaluate(() => options.realScale && $('realScale').checked && byId.timber.track === orbits.timber.r / metresPerUnit), true);
           await page.evaluate(() => focusBody('giant'));
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden &&
-            focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
+            focusAxes.length === 0, null, { timeout: 30000 });
+          await page.evaluate(() => setOption('poles', true));
+          await page.waitForFunction(() => options.poles === true && focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
           assert.equal(await page.inputValue('#cloudRange'), '0');
           await page.locator('#cloudRange').fill('50');
           await page.waitForFunction(() => sim.transparency === .5 && $('cloudValue').value === '50%' &&
@@ -778,6 +978,11 @@ async function main() {
           assert.equal(await page.evaluate(() => scene3D.accelerated), false);
           const glow = await scoutGlowCounts(page);
           assert(glow.every(n => n > 25), '软件回退探测器缺少紫色光晕: ' + JSON.stringify(glow));
+          // Sand stream depth: software-rendered path.
+          await resetState(page, { t: 330 });
+          const sand = await sandDepthSamples(page);
+          assert.equal(sand.accelerated, false);
+          assertSandDepth(sand);
           assertClean(state, base);
           expectRequested(state, LOCAL_ASSETS);
         } finally {

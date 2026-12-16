@@ -1,5 +1,5 @@
 'use strict';
-// Static, seeded backdrop. Only a handful of foreground stars redraw each frame.
+// Seeded celestial sphere. Reproject only when the camera turns or resizes.
 const TAU = Math.PI*2;
 const {sin,cos,abs,hypot,min,max,pow,sqrt} = Math;
 const clamp=(x,a=0,b=1)=>min(b,max(a,x));
@@ -50,21 +50,45 @@ const sky = (()=>{
     }
     return sum;
   }
-  const glints=[];
-  function paint(canvas,w,h,dpr){
-    const c=canvas.getContext('2d');
-    canvas.width=w*dpr;canvas.height=h*dpr;
+  const stars=[],glints=[];
+  const colors=['#a1cbff','#79bdff','#ffcd99','#ffeede','#e6f7ff','#ffffff'];
+  const r=rng(11175);
+  const latitude=(x,y,z)=>y+.36*x-.48*z;
+  // Uniform directions, plus faint dust along the same band as the haze.
+  for(let i=0;i<42000;i++){
+    const y=2*r()-1,a=TAU*r(),rad=sqrt(1-y*y),x=rad*cos(a),z=rad*sin(a);
+    const band=latitude(x,y,z)*3.5,dust=i>=22000;
+    if(dust&&r()>.92/(1+band*band))continue;
+    const lum=r(),size=dust?.27+.5*r():.36+1.51*pow(lum,11);
+    const color=colors[Math.floor(r()*colors.length)];
+    const bright=!dust&&lum>.988;
+    stars.push({x,y,z,color,size,alpha:(dust?.09:.13)+.63*lum,bright,
+      glint:bright&&i%3===0?{r:2+4*r(),s:r()*12,end:35+1255*sqrt(r())}:null});
+  }
+  let previous,previousDpr,cloud,data;
+  function paint(canvas,w,h,dpr,m){
+    if(previous&&previous.every((v,i)=>v===m[i])&&canvas.width===Math.round(w*dpr)&&
+      canvas.height===Math.round(h*dpr)&&previousDpr===dpr)return;
+    previous=m;previousDpr=dpr;
+    const c=canvas.getContext('2d'),focal=.52*max(w,h);
+    if(canvas.width!==Math.round(w*dpr))canvas.width=Math.round(w*dpr);
+    if(canvas.height!==Math.round(h*dpr))canvas.height=Math.round(h*dpr);
     c.setTransform(dpr,0,0,dpr,0,0);
-    const r=rng(11175);
-    const step=max(1.65,sqrt(w*h/520000)), W=Math.ceil(w/step),H=Math.ceil(h/step);
-    const cloud=surface(W,H);
-    const data=cloud.createImageData(W,H),p=data.data;
+    const step=max(5,sqrt(w*h/52000)),W=Math.ceil(w/step),H=Math.ceil(h/step);
+    if(!cloud||cloud.canvas.width!==W||cloud.canvas.height!==H){
+      cloud=surface(W,H);data=cloud.createImageData(W,H);
+    }
+    // The transpose maps each viewing ray back to the fixed sky. Sampling
+    // in Cartesian coordinates avoids seams at the poles and full turns.
+    const p=data.data;
     for(let j=0,i=0;j<H;j++)for(let k=0;k<W;k++,i+=4){
-      const x=k/W,y=j/H;
-      const a=x*5.4,b=(y+x*.59)*3.4;
+      const u=((k+.5)/W-.5)*w/focal,v=(.5-(j+.5)/H)*h/focal;
+      const inv=1/sqrt(1+u*u+v*v);
+      const x=(m[0]*u+m[1]*v-m[2])*inv,y=(m[3]*u+m[4]*v-m[5])*inv,z=(m[6]*u+m[7]*v-m[8])*inv;
+      const a=3.6*x+1.7*z,b=latitude(x,y,z)*3.5;
       const d=noise(a*.82,b*1.2);
       const n=clouds(a+d*.52,b*1.6+d*1.24);
-      const lane=(b-2.65+.52*(n-.45)+.22*sin(5*x))*.86;
+      const lane=b+.52*(n-.45)+.22*sin(5*x);
       const weight=.3+.86/(1+lane*lane*6);
       const f=weight*(.055+pow(max(0,n-.18),3.6)*14);
       const t=noise(6*x+22,4*y);
@@ -72,27 +96,21 @@ const sky = (()=>{
     }
     cloud.putImageData(data,0,0);c.drawImage(cloud.canvas,0,0,w,h);
     glints.length=0;
-    const density=clamp(sqrt(w*h/1200000),.58,2.1);
-    const colors=['#a1cbff','#79bdff','#ffcd99','#ffeede','#e6f7ff','#ffffff'];
-    const count=min(w*h/192,24000);
-    for(let i=0;i<count;i++){
-      const x=r()*w, y=r()*h;
-      const band=(y/h+x/w*.59-.78+.08*sin(x/w*5))*6;
-      const dust=i>count*.48;
-      if(dust&&r()>.92/(1+band*band))continue;
-      const lum=r(), sz=(dust?.27+.5*r():.36+1.51*pow(lum,11))*pow(density,.52);
-      const color=colors[Math.floor(r()*colors.length)];
-      c.globalAlpha=(dust?.09:.13)+.63*lum;
-      if(!dust && lum>.988){
-        const radius=(2+4*r())*sqrt(density);
-        if(i%3===0){
-          glints.push({x,y,r:radius,color,s:r()*12,end:35+1255*sqrt(r())});
-        }else{
-          halo(c,x,y,sz*4,color,.4);
-          circle(c,x,y,sz*.56,color);
-        }
+    const density=clamp(sqrt(w*h/1200000),.58,2.1),sizeScale=pow(density,.52);
+    for(const star of stars){
+      const {x,y,z}=star,depth=-(m[2]*x+m[5]*y+m[8]*z);
+      if(depth<=0)continue;
+      const sx=w/2+focal*(m[0]*x+m[3]*y+m[6]*z)/depth;
+      const sy=h/2-focal*(m[1]*x+m[4]*y+m[7]*z)/depth;
+      if(sx<-80||sy<-80||sx>w+80||sy>h+80)continue;
+      const {color,glint}=star,sz=star.size*sizeScale;
+      c.globalAlpha=star.alpha;
+      if(glint)glints.push({...glint,x:sx,y:sy,r:glint.r*sqrt(density),color});
+      else if(star.bright){
+        halo(c,sx,sy,sz*4,color,.4);
+        circle(c,sx,sy,sz*.56,color);
       }else{
-        c.fillStyle=color;c.fillRect(x,y,sz,sz);
+        c.fillStyle=color;c.fillRect(sx,sy,sz,sz);
       }
     }
     c.globalAlpha=1;

@@ -61,9 +61,12 @@ function stepMoon(){
   sim.moon=choices[Math.floor(Math.random()*choices.length)];
   unobserved=false;
 }
+function photoLabel(){
+  $('photo').textContent=sim.photo?tr('收起照片','Put away photo'):tr('拍照','Take photo');
+}
 function holdPhoto(active){
   sim.photo=active;
-  $('photo').textContent=active?'收起照片':'拍照';
+  photoLabel();
   $('print').hidden=!active;
   if(!active)return;
   const c=$('snapshot').getContext('2d'),q=byId.quantum;
@@ -83,7 +86,11 @@ function blink(){
       // The camera is still leaving the old position under the shutter.
       // The new moon must enter the frame before another loss of sight counts.
       reset();stepMoon();moonVisible=false;
-      toast(sim.moon===5?'星图上暂时找不到量子卫星':'量子卫星在'+bodiesInfo[primary[sim.moon][0]][0]+'附近');
+      if(sim.moon===5)toast(tr('星图上暂时找不到量子卫星','The Quantum Moon is off the map for now.'));
+      else{
+        const host=bodyName(bodiesInfo[primary[sim.moon][0]]);
+        toast(tr('量子卫星在'+host+'附近','The Quantum Moon is near '+host+'.'));
+      }
     }
     setTimeout(()=>$('shutter').classList.remove('shut'),150);
   },185);
@@ -92,7 +99,8 @@ function focusBody(id){
   closePopup();setHover(null);
   if(id==='quantum'&&sim.moon===5){blink();return}
   if(id!=='stranger'&&!byId[id]){
-    toast('此刻看不到'+(twinInfo[id]||bodiesInfo[id])[0]+'，试着将时间往回调。');
+    const name=bodyName(twinInfo[id]||bodiesInfo[id]);
+    toast(tr('此刻看不到'+name+'，试着将时间往回调。',name+' is out of view. Try rewinding the loop.'));
     return;
   }
   if(groupId(id)!=='twins'||groupId(sim.focus)!=='twins')inspect.yaw=inspect.pitch=0;
@@ -105,19 +113,19 @@ function focusBody(id){
 }
 function showDetail(){
   const id=sim.focus,shadow=id==='stranger'&&!sim.inside;
-  const [title,sub,desc]=sim.inspectScout?['挪麦探测器','NOMAI PROBE','飞出星图边缘以后，它还会遇到什么？']:shadow?anomaly:twinInfo[id]||bodiesInfo[id];
+  const info=sim.inspectScout?scoutInfo:shadow?anomaly:twinInfo[id]||bodiesInfo[id];
   $('twinTarget').hidden=groupId(id)!=='twins';
   if(!$('twinTarget').hidden)$('twinTarget').querySelector('[value="'+id+'"]').checked=true;
   $('inspectScout').hidden=id!=='probe';
-  $('inspectScout').textContent=sim.inspectScout?'返回轨道探测炮':'查看探测器';
+  $('inspectScout').textContent=sim.inspectScout?tr('返回轨道探测炮','Back to cannon'):tr('查看探测器','Inspect probe');
   const box=$('detail');
-  box.querySelector('h2').textContent=title;
-  box.querySelector('.eyebrow').textContent=sub;
-  box.querySelector('p').textContent=desc;
+  box.querySelector('h2').textContent=bodyName(info);
+  box.querySelector('.eyebrow').textContent=shadow?'DEEP SPACE':info[1].toUpperCase();
+  box.querySelector('p').textContent=tr(info[2],info[3]);
   $('atmosphere').hidden=id!=='giant';
   $('quantum').hidden=id!=='quantum';$('approach').hidden=!shadow;
   $('interior').hidden=!sim.inside||typeof proxyData==='undefined'||!scene3D.accelerated;
-  $('interior').textContent=sim.interior?'查看外壳':'查看环内';
+  $('interior').textContent=sim.interior?tr('查看外壳','View exterior'):tr('查看环内','View interior');
   $('dragTip').hidden=shadow;
   updateObservation();box.hidden=false;
 }
@@ -137,18 +145,18 @@ const metreFormat=new Intl.NumberFormat('zh-CN');
 function measurements(id,t){
   if(!options.realScale)return '';
   const metres=x=>metreFormat.format(Math.round(x))+' m';
-  if(sim.inspectScout)return '探测器全长约 40 m';
-  if(id==='sun')return '半径 '+metres(sunMetres(t));
-  if(twinInfo[id])return '距双星质心 '+metres(satellites.twins.r)+'　互绕周期 '+satellites.twins.period+' s';
-  if(id==='quantum')return '轨道半径 '+metres(quantumRadii[sim.moon])+'　云顶半径 110 m';
-  if(id==='white')return '空间站距白洞 462 m';
-  if(id==='stranger')return sim.inside?'日心距 '+metres(strangerDistance(t)):'';
+  if(sim.inspectScout)return tr('探测器全长约 40 m','Probe length ≈ 40 m');
+  if(id==='sun')return tr('半径 ','Radius ')+metres(sunMetres(t));
+  if(twinInfo[id])return tr('距双星质心 ','From barycenter ')+metres(satellites.twins.r)+tr('　互绕周期 ',' · Mutual period ')+satellites.twins.period+' s';
+  if(id==='quantum')return tr('轨道半径 ','Orbital radius ')+metres(quantumRadii[sim.moon])+tr('　云顶半径 110 m',' · Cloud radius 110 m');
+  if(id==='white')return tr('空间站距白洞 462 m','462 m from the white hole');
+  if(id==='stranger')return sim.inside?tr('日心距 ','From Sun ')+metres(strangerDistance(t)):'';
   const orbit=id==='deep'?deepSatellite:orbits[id]||satellites[id];
   const distance=id==='comet'?byId.comet?.distance:orbit?.r;
   if(!distance)return '';
   const period=id==='comet'?interloper.period:orbit.period;
-  const label=id==='comet'?'日心距 ':id==='twins'?'质心轨道半径 ':'轨道半径 ';
-  return label+metres(distance)+'　周期 '+period.toFixed(2)+' s';
+  const label=id==='comet'?tr('日心距 ','From Sun '):id==='twins'?tr('质心轨道半径 ','Barycenter orbit radius '):tr('轨道半径 ','Orbital radius ');
+  return label+metres(distance)+tr('　周期 ',' · Period ')+period.toFixed(2)+' s';
 }
 function updateObservation(){
   const id=sim.focus,t=sim.t,box=$('eventInfo');
@@ -158,24 +166,24 @@ function updateObservation(){
   if(readings.hidden===!!summary)readings.hidden=!summary;
   let text='',action='';
   if(id==='probe'&&!sim.inspectScout){
-    action='重看清晨的闪光';
+    action=tr('重看清晨的闪光','Replay the flash');
   }else if(id==='deep'){
-    text='轨道角度 '+deepDegrees(t).toFixed(1)+'°';
-    action='查看异常影像';
+    text=tr('轨道角度 ','Orbital angle ')+deepDegrees(t).toFixed(1)+'°';
+    action=tr('查看异常影像','View anomaly');
   }else if(id==='brittle'||id==='white'){
     const white=id==='white';
     let count=0;
     for(const g of cycle.events)if((white?g.arrival:g.hit)<=t)count++;
-    text=white?'附近的岩块 · '+count:'已脱落的岩块 · '+count;
-    action=white?'观察下一块岩石':'观察下一次撞击';
+    text=white?tr('附近的岩块 · ','Nearby fragments · ')+count:tr('已脱落的岩块 · ','Detached fragments · ')+count;
+    action=white?tr('观察下一块岩石','Next fragment'):tr('观察下一次撞击','Next impact');
   }else if(id==='giant'){
-    action='追踪浮岛';
+    action=tr('追踪浮岛','Track an island');
   }else if(groupId(id)==='twins'){
-    text=t<120?'沙柱尚未形成':t<130?'沙柱正在形成':t<1210?'沙子正流向余烬双星':t<1220?'沙柱逐渐变细':'沙柱已消失';
+    text=t<120?tr('沙柱尚未形成','The sand column has yet to form'):t<130?tr('沙柱正在形成','The sand column is forming'):t<1210?tr('沙子正流向余烬双星','Sand flows toward Ember Twin'):t<1220?tr('沙柱逐渐变细','The sand column is thinning'):tr('沙柱已消失','The sand column has vanished');
   }else if(id==='comet'){
-    action='观察近日点';
+    action=tr('观察近日点','View perihelion');
   }else if(id==='stranger'&&sim.inside){
-    action=sim.interior||typeof proxyData==='undefined'||!scene3D.accelerated?'观察河道':'观察外壳';
+    action=sim.interior||typeof proxyData==='undefined'||!scene3D.accelerated?tr('观察河道','Watch the river'):tr('观察外壳','Watch the hull');
   }
   const jump=$('eventJump'),label=$('eventText');
   box.hidden=!text&&!action;
@@ -213,10 +221,10 @@ function replay(tower){
   lastLayout=undefined;sim.paused=false;setSpeed(1);pauseState();wake();
 }
 function catalog(){
-  for(const [key,[title]] of Object.entries(bodiesInfo)){
+  for(const key of Object.keys(bodiesInfo)){
     const button=document.createElement('button'),c=surface(80);
-    const name=key==='stranger'?'深空信号':title;
-    button.append(c.canvas,name);
+    button.append(c.canvas,document.createElement('span'));
+    button.dataset.id=key;
     button.onclick=()=>focusBody(key);
     scene3D.begin(c,80,80,1,0);
     if(key==='twins'){
@@ -235,18 +243,18 @@ function timeString(sec){
   return pad(Math.floor(sec/60))+':'+pad(Math.floor(sec%60));
 }
 function pauseState(){
-  icons('run',sim.paused?'play':'pause',sim.paused?'继续循环':'暂停循环');
+  icons('run',sim.paused?'play':'pause',sim.paused?tr('继续循环','Resume loop'):tr('暂停循环','Pause loop'));
 }
 function setSpeed(speed){
   sim.speed=speed;$('speed').querySelector('span').textContent=speed+'×';
   for(const b of $('speeds').children)b.setAttribute('aria-pressed',Number(b.value)===speed);
 }
-function updateTime(){
+function updateTime(force=false){
   const ending=sim.t>=schedule.collapse;
   const s=ending?Math.floor(sim.t-schedule.collapse):Math.ceil(schedule.collapse-sim.t);
   const clock=(ending?'+':'')+timeString(s);
-  if($('count').textContent!==clock){
-    $('timeLabel').textContent=ending?'循环末段':'循环剩余';
+  if($('count').textContent!==clock||force){
+    $('timeLabel').textContent=ending?tr('循环末段','Final phase'):tr('循环剩余','Time left');
     $('count').textContent=clock;
     $('arc').style.strokeDashoffset=100*clamp(sim.t/schedule.collapse);
     $('seek').value=Math.floor(sim.t);$('elapsed').textContent=timeString(Math.floor(sim.t));
@@ -272,7 +280,7 @@ function setupEvents(){
   $('eventJump').onclick=()=>replay(false);
   $('towerJump').onclick=()=>replay(true);
   $('run').onclick=()=>{sim.paused=!sim.paused;pauseState()};
-  $('restart').onclick=()=>{restartLoop();sim.t=0;sim.paused=false;pauseState();toast('新的循环开始了')};
+  $('restart').onclick=()=>{restartLoop();sim.t=0;sim.paused=false;pauseState();toast(tr('新的循环开始了','A new loop begins'))};
   $('seek').oninput=e=>{sim.followTower=false;lastLayout=undefined;sim.t=Number(e.target.value)};
   for(const v of [.25,.5,1,2,5,10,30,60]){
     const b=document.createElement('button');b.value=v;b.textContent=v+'×';
@@ -301,18 +309,18 @@ function setupEvents(){
   $('blink').onclick=blink;
   $('print').onclick=$('photo').onclick=()=>{
     holdPhoto(!sim.photo);
-    toast(sim.photo?'已拍照':'已收起照片');
+    toast(sim.photo?tr('已拍照','Photo taken'):tr('已收起照片','Photo put away'));
   };
   for(const b of document.querySelectorAll('.close'))b.onclick=b.closest('#detail')?reset:closePopup;
   $('full').onclick=async()=>{
     try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
-    catch{toast('当前环境无法切换全屏')}
+    catch{toast(tr('当前环境无法切换全屏','Fullscreen is unavailable'))}
   };
-  document.addEventListener('fullscreenchange',()=>icons('full',document.fullscreenElement?'contract':'expand',document.fullscreenElement?'退出全屏':'进入全屏'));
+  document.addEventListener('fullscreenchange',fullLabel);
   $('sound').onclick=()=>setSound(!soundOn);
   for(const id of Object.keys(options)){
     const node=$(id);
-    node.oninput=()=>setOption(id,node.type==='checkbox'?node.checked:Number(node.value));
+    node.oninput=()=>setOption(id,node.type==='checkbox'?node.checked:node.value);
   }
   for(const b of document.querySelectorAll('#hud button[aria-label]')){
     b.onpointerenter=e=>{
@@ -372,6 +380,7 @@ function setupEvents(){
   space.onpointerleave=()=>{setHover(null);pointer=null};
   document.addEventListener('keydown',e=>{
     wake();
+    if(e.target.matches('select'))return;
     if(e.key==='Escape'){if(popup)closePopup();else reset()}
     if(e.target.matches('input[type=range]'))return;
     if(e.target.closest('input,button')&&[' ','Enter','ArrowLeft','ArrowRight'].includes(e.key))return;
@@ -410,23 +419,76 @@ function setSound(on){
   }
   updateSound();
   $('sound').setAttribute('aria-pressed',on);
-  icons('sound',on?'volume':'mute',on?'关闭环境音':'开启环境音');
+  soundLabel();
+}
+function fullLabel(){
+  icons('full',document.fullscreenElement?'contract':'expand',document.fullscreenElement?tr('退出全屏','Exit fullscreen'):tr('进入全屏','Enter fullscreen'));
+}
+function soundLabel(){
+  icons('sound',soundOn?'volume':'mute',soundOn?tr('关闭环境音','Mute ambience'):tr('开启环境音','Enable ambience'));
+}
+function optionLabels(){
+  $('scaleNote').textContent=options.realScale?
+    tr('按米制比例显示 · 投影中可能互相遮挡','True scale. Objects may obscure one another.'):
+    tr('便于浏览 · 放大小天体，错开相邻轨道','Enlarge small objects and spread out nearby orbits.');
+  $('orbitNote').textContent=options.orbitFocus?
+    tr('拖动时绕天体转动视角，保持天体与周围环境的相对朝向。','Drag to orbit the object with its surroundings in view.'):
+    tr('拖动时只旋转选中的模型，周围的星图保持原视角。','Drag to rotate only the model. The rest of the map stays still.');
+  $('dragText').textContent=options.orbitFocus?tr('拖动环绕观察','Drag to orbit'):tr('拖动旋转模型','Drag to rotate the model');
+  $('hint').textContent=$('full').hidden?
+    tr('拖动旋转星图，放大后拖动平移。单击天体跟随观察，单击空白处返回。','Drag to rotate, or pan when zoomed in. Click an object to follow it. Click empty space to return.'):
+    tr('拖动旋转星图，滚轮缩放。按住 Shift 拖动平移，单击天体跟随观察。','Drag to rotate and scroll to zoom. Shift-drag to pan. Click an object to follow it.');
+}
+// Bind only the leading text node so switching languages preserves inputs,
+// SVG icons, event handlers and the current keyboard focus.
+const translations=[];
+for(const el of document.querySelectorAll('[data-en]')){
+  const node=el.firstChild,zh=node.data;
+  translations.push(()=>node.data=tr(zh,el.dataset.en));
+}
+for(const el of document.querySelectorAll('[data-en-label]')){
+  const zh=el.getAttribute('aria-label');
+  translations.push(()=>el.setAttribute('aria-label',tr(zh,el.dataset.enLabel)));
+}
+function applyLanguage(){
+  document.documentElement.lang=options.language;
+  for(const update of translations)update();
+  overviewLabel=screenMap.getAttribute('aria-label');
+  for(const [id,el] of names){
+    el.textContent=bodyName(id==='stranger'?anomaly:bodiesInfo[id]);
+    ctx.save();
+    ctx.font=(minor.has(id)?'500 ':'600 ')+'100px '+getComputedStyle(el).fontFamily;
+    el.widthEm=ctx.measureText(el.textContent).width/100+.07*el.textContent.length;
+    ctx.restore();
+  }
+  for(const button of $('entries').children){
+    const id=button.dataset.id;
+    button.querySelector('span').textContent=id==='stranger'?tr('深空信号','Deep Space Signal'):bodyName(bodiesInfo[id]);
+  }
+  optionLabels();pauseState();fullLabel();soundLabel();photoLabel();updateTime(true);
+  if(sim.focus)showDetail();
+  tip.classList.remove('show');
+  $('toast').classList.remove('show');
+  frozenKey='';
 }
 function setOption(key,value){
   const el=$(key);
+  if(key==='language'){
+    options.language=el.value=value==='en'?'en':'zh-CN';
+    applyLanguage();
+    return;
+  }
   if(el.type==='checkbox')el.checked=!!value;
   else {el.value=value;value=+el.value}
   if(key==='realScale'&&options.realScale!==value){
-    $('scaleNote').textContent=value?'按米制比例显示 · 投影中可能互相遮挡':'便于浏览 · 放大小天体，错开相邻轨道';
     lastLayout=tracked=undefined;
     frozenKey='';
   }
-  if(key==='orbitFocus'){
-    $('orbitNote').textContent=value?'拖动时绕天体转动视角，保持天体与周围环境的相对朝向。':'拖动时只旋转选中的模型，周围的星图保持原视角。';
-    $('dragText').textContent=value?'拖动环绕观察':'拖动旋转模型';
+  options[key]=value;
+  if(key==='orbitFocus'||key==='realScale'){
+    optionLabels();
     frozenKey='';
   }
-  options[key]=value;
   if(key==='light')$('stars').style.opacity=clamp(value/85);
   if(key==='level')updateSound();
   if(key==='autoHide')wake();
@@ -476,7 +538,7 @@ function render(now){
   if(pointer&&!drag&&!sim.focus&&!document.querySelector('.name:hover'))setHover(hit(pointer.x,pointer.y));
   // A paused desktop with a stationary camera can keep its last canvas frame.
   const settled=sim.paused&&abs(blend-(sim.focus?1:0))<.001&&Object.keys(view).every(key=>goal[key]===view[key]);
-  const key=settled?[sim.t,sim.hover,sim.focus,sim.transparency,sim.photo,sim.inside,sim.interior,sim.inspectScout,options.realScale,sim.moon,W,H,dpr,options.labels,options.orbits,options.poles,options.light,...Object.values(view),inspect.yaw,inspect.pitch].join('|'):'';
+  const key=settled?[sim.t,sim.hover,sim.focus,sim.transparency,sim.photo,sim.inside,sim.interior,sim.inspectScout,options.realScale,sim.moon,W,H,dpr,options.labels,options.orbits,options.poles,options.light,options.focusFront,options.language,...Object.values(view),inspect.yaw,inspect.pitch].join('|'):'';
   if(key&&key===frozenKey)return;
   frozenKey=key;
   draw(sim.t);updateTime();updateObservation();
@@ -485,5 +547,5 @@ window.addEventListener('resize',()=>{frozenKey='';resize();if(sim.focus==='stra
 document.addEventListener('visibilitychange',visibility);
 $('space').addEventListener('contentvisibilityautostatechange',e=>{sim.skipped=e.skipped;visibility()});
 resize();labelNodes();setupEvents();
-catalog();
+catalog();applyLanguage();
 visibility();

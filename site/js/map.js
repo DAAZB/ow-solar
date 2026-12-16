@@ -1,36 +1,58 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const screenMap=$('scene'),ctx=screenMap.getContext('2d');
-const options={ labels:true,orbits:true,poles:true,realScale:true,inverted:true,orbitFocus:true,autoHide:false,level:30,light:80 };
+const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:false,level:30,light:80 };
 const sim={ t:0, speed:1, paused:matchMedia('(prefers-reduced-motion: reduce)').matches, moon:3,
   inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, fps:30, skipped:false };
 const view={ yaw:0,pitch:0,z:1,dx:0,dy:0 };
 const goal={...view};
 let W,H,dpr,unit,tilt,vertical,base,originX,originY,scale,blend=0;
 let bodies=[],byId={};
+const tr=(zh,en)=>options.language==='en'?en:zh;
+const bodyName=info=>tr(info[0],info[1]);
 const bodiesInfo={
-  sun:['太阳','THE SUN','从木炉星看去，太阳每天都从松林背后升起。今天的阳光似乎比平时更红。'],
-  sunstation:['太阳站','SUN STATION','在离太阳这么近的地方，挪麦人为什么还要建一座空间站？'],
-  twins:['沙漏双星','HOURGLASS TWINS','一颗满是沙丘，一颗遍布峡谷。隔一会儿再来看看，两边的地貌还和刚才一样吗？'],
-  timber:['木炉星','TIMBER HEARTH','松林和间歇泉环绕着陨石坑里的小村庄。天文台上方，发射台伸出树梢。这里是哈斯人的家园。'],
-  rock:['废岩星','THE ATTLEROCK','木炉星的灰色卫星。埃斯克守着北极附近的哨站，偶尔能从这里听见其他旅行家的乐声。'],
-  brittle:['碎空星','BRITTLE HOLLOW','脚下的岩层不时传来闷响。透过深深的裂缝，能望见几座倒悬的建筑。'],
-  lantern:['空心灯',"HOLLOW’S LANTERN",'这颗小卫星上几乎找不到落脚的地方。火山接连喷发，映亮了邻近的碎空星。'],
-  giant:['深巨星',"GIANT’S DEEP",'绿色云层下，海面上游走着一道道水龙卷。风暴靠近时，留意岛屿的动静。'],
-  probe:['轨道探测炮','ORBITAL PROBE CANNON','木炉星的清晨，深巨星旁划过一道紫光。沿着那道光望去，能看见多远？'],
-  dark:['黑棘星','DARK BRAMBLE','几块巨大的冰壳之间，荆棘一直伸进浓雾深处。那里偶尔会透出一点微光。'],
-  comet:['闯入者','THE INTERLOPER','这颗彗星沿一条狭长的轨道掠过太阳。不妨在它最靠近太阳时，再看一眼冰面。'],
-  quantum:['量子卫星','QUANTUM MOON','旅行家们都见过这颗灰色卫星。可说起它绕着哪颗行星转，大家的答案却不一样。'],
-  white:['白洞站','WHITE HOLE STATION','在星系边缘，一座小小的空间站伴着耀眼的白光。周围漂着的岩石看起来有些眼熟。'],
-  deep:['深空卫星','DEEP SPACE SATELLITE','这颗导航卫星沿垂直于黄道面的轨道绕太阳飞行。哈斯人用它拍下的照片绘制星图。'],
-  stranger:['陌生者号','THE STRANGER','河流沿着环形世界的内壁蜿蜒。从岸边抬起头，就能看见头顶另一片陆地上的屋舍。']
+  sun:['太阳','The Sun','从木炉星看去，太阳每天都从松林背后升起。今天的阳光似乎比平时更红。',
+    'Every morning on Timber Hearth, the Sun rises behind the pines. Today its light seems a little redder.'],
+  sunstation:['太阳站','Sun Station','在离太阳这么近的地方，挪麦人为什么还要建一座空间站？',
+    'Why would the Nomai build a station so close to the Sun?'],
+  twins:['沙漏双星','Hourglass Twins','一颗满是沙丘，一颗遍布峡谷。隔一会儿再来看看，两边的地貌还和刚才一样吗？',
+    'Dunes cover one twin and canyons cut through the other. Come back in a few minutes. What’s changed?'],
+  timber:['木炉星','Timber Hearth','松林和间歇泉环绕着陨石坑里的小村庄。天文台上方，发射台伸出树梢。这里是哈斯人的家园。',
+    'Pines and geysers surround a village in a crater. Above the observatory, a launch pad rises past the treetops. This is home.'],
+  rock:['废岩星','The Attlerock','木炉星的灰色卫星。埃斯克守着北极附近的哨站，偶尔能从这里听见其他旅行家的乐声。',
+    'Esker keeps watch near the north pole of Timber Hearth’s gray moon. Sometimes you can hear the other travelers playing.'],
+  brittle:['碎空星','Brittle Hollow','脚下的岩层不时传来闷响。透过深深的裂缝，能望见几座倒悬的建筑。',
+    'The rock rumbles beneath your feet. Through deep cracks you can see buildings hanging upside down.'],
+  lantern:['空心灯','Hollow’s Lantern','这颗小卫星上几乎找不到落脚的地方。火山接连喷发，映亮了邻近的碎空星。',
+    'There’s barely room to land on this moon. One eruption after another lights up Brittle Hollow.'],
+  giant:['深巨星','Giant’s Deep','绿色云层下，海面上游走着一道道水龙卷。风暴靠近时，留意岛屿的动静。',
+    'Waterspouts roam the ocean below the green clouds. Watch the islands when a cyclone draws near.'],
+  probe:['轨道探测炮','Orbital Probe Cannon','木炉星的清晨，深巨星旁划过一道紫光。沿着那道光望去，能看见多远？',
+    'At dawn on Timber Hearth, a violet streak flashes past Giant’s Deep. How far can you follow it?'],
+  dark:['黑棘星','Dark Bramble','几块巨大的冰壳之间，荆棘一直伸进浓雾深处。那里偶尔会透出一点微光。',
+    'Between slabs of ice, thorns reach deep into the fog. Now and then a faint light shines through.'],
+  comet:['闯入者','The Interloper','这颗彗星沿一条狭长的轨道掠过太阳。不妨在它最靠近太阳时，再看一眼冰面。',
+    'This comet sweeps past the Sun in a long, narrow orbit. Watch the ice as it passes closest to the Sun.'],
+  quantum:['量子卫星','Quantum Moon','旅行家们都见过这颗灰色卫星。可说起它绕着哪颗行星转，大家的答案却不一样。',
+    'Every traveler has seen this gray moon. Ask which planet it orbits and you’ll get a different answer each time.'],
+  white:['白洞站','White Hole Station','在星系边缘，一座小小的空间站伴着耀眼的白光。周围漂着的岩石看起来有些眼熟。',
+    'A small station floats beside a brilliant light at the edge of the system. Those rocks look familiar.'],
+  deep:['深空卫星','Deep Space Satellite','这颗导航卫星沿垂直于黄道面的轨道绕太阳飞行。哈斯人用它拍下的照片绘制星图。',
+    'This satellite orbits the Sun at right angles to the other orbits. The Hearthians used its photos to make their map.'],
+  stranger:['陌生者号','The Stranger','河流沿着环形世界的内壁蜿蜒。从岸边抬起头，就能看见头顶另一片陆地上的屋舍。',
+    'A river winds along the inside of a ring. From the bank, look up to see houses on the land overhead.']
 };
 const twinInfo={
-  ash:['灰烬双星','ASH TWIN','等沙面下降，几座高塔便会露出来。仔细看看，塔顶的轮廓像什么？'],
-  ember:['余烬双星','EMBER TWIN','深峡谷切开了红色岩层。沿着谷壁，能找到几处洞口？']
+  ash:['灰烬双星','Ash Twin','等沙面下降，几座高塔便会露出来。仔细看看，塔顶的轮廓像什么？',
+    'As the sand recedes, towers emerge. What do the shapes on their roofs remind you of?'],
+  ember:['余烬双星','Ember Twin','深峡谷切开了红色岩层。沿着谷壁，能找到几处洞口？',
+    'Deep canyons cut through the red rock. How many cave entrances can you spot along the walls?']
 };
 const groupId=id=>id==='ash'||id==='ember'?'twins':id;
-const anomaly=['遮日异常','DEEP SPACE','深空卫星拍到了一片没有星光的圆形阴影。星图上似乎没有对应的天体。'];
+const anomaly=['遮日异常','Solar Anomaly','深空卫星拍到了一片没有星光的圆形阴影。星图上似乎没有对应的天体。',
+    'The satellite caught a round, starless shadow. Nothing on the map seems to match it.'];
+const scoutInfo=['挪麦探测器','Nomai Probe','飞出星图边缘以后，它还会遇到什么？',
+  'What will it find beyond the edge of the map?'];
 const inspect={yaw:0,pitch:0,zoom:1};
 // Browsing radii only affect the illustration. Orbital phase is identical
 // in both views, including after a seek or a switch during an event.
@@ -57,7 +79,6 @@ function resize(){
   const long=vertical?H*.87:W,short=vertical?W:H;
   unit=min(long/1450,short/655);
   base=clamp(short/long*(vertical?.95:.91),.423,.82);
-  sky.paint($('stars'),W,H,dpr);
 }
 function project(x,y,h=0){
   const u=x*cos(view.yaw)-y*sin(view.yaw);
@@ -431,13 +452,11 @@ function drawTracks(c){
 // The orbit plane, halos and particles sit behind the depth-tested meshes.
 const random=rng(6911);
 const debris=Array.from({length:145},()=>[random(),random(),random(),random()]);
-function drawSand(b,light,dim){
+function drawSand(b,half,light,dim){
   const t=sim.t;
   if(t<=schedule.sandStart||t>=schedule.sandEnd)return;
-  const {ash,ember}=b;
-  const half=hypot(ash.x-ember.x,ash.y-ember.y,ash.depth-ember.depth)/2;
   const flow=smooth(schedule.sandStart,schedule.sandStart+10,t)*smooth(0,10,schedule.sandEnd-t);
-  const width=flow*satellites.twins.r*ash.r/(modelMetres.ash*half);
+  const width=flow*satellites.twins.r*b.ash.r/(modelMetres.ash*half);
   const [yaw,pitch,roll]=twinFrame(t);
   scene3D.draw('stream',b.sx,b.sy,half*scale,yaw,pitch,roll,light,dim,0,0,width);
 }
@@ -533,16 +552,22 @@ function drawModel(b,dim){
     }
     const sx=originX+p.x*scale,sy=originY+p.y*scale,sr=r*scale;
     scene3D.draw(id==='stranger'&&sim.interior?'interior':id,sx,sy,sr,y,x,z,
-      id==='stranger'?[.38,.63,.674]:direction,dim,b.melt||0,selected&&id==='giant'?sim.transparency:0);
+      id==='stranger'?[.38,.63,.674]:direction,dim,b.melt||0,selected&&id==='giant'?sim.transparency:0,
+      1,(p.depth-b.depth)*scale);
     if(options.poles&&selected&&(sim.focus===id||sim.focus==='twins')){
       recordAxis(id,sx,sy,sr,scene3D.cameraBasis(y,x,z));
     }
   };
   if(b.id==='twins'){
-    drawSand(b,direction,dim);
     const [front,back]=twinOrder(b);
+    const half=hypot(front.x-b.x,front.y-b.y,front.depth-b.depth);
+    const pinned=options.focusFront&&sim.focus===front.id;
+    scene3D.beginTwins(b.sx,b.sy,half*scale);
+    drawSand(b,half,direction,dim);
     part(back.id,back,back.r);
-    part(front.id,front,front.r);
+    if(!pinned)part(front.id,front,front.r);
+    scene3D.endTwins();
+    if(pinned)part(front.id,front,front.r);
   }else if(b.id==='white'){
     part('hole',b,b.r);
     part('white',b.station,b.r);
@@ -581,10 +606,9 @@ const labelDirs={
   twins:[-1,1],sun:[1,1],white:[1,-1],comet:[1,-1],deep:[1,-1],stranger:[1,-1]
 };
 function labelNodes(){
-  for(const [key,[title]] of Object.entries(bodiesInfo)){
+  for(const key of Object.keys(bodiesInfo)){
     const el=document.createElement('button');
     el.className='name'+(minor.has(key)?' minor':'');
-    el.textContent=key==='stranger'?anomaly[0]:title;
     el.hidden=true;
     el.onclick=()=>focusBody(key);
     el.onpointerenter=()=>setHover(key);
@@ -604,7 +628,7 @@ function drawNames(c){
     if(b.sx<0||b.sx>W||b.sy<0||b.sy>H)continue;
     const el=names.get(id);
     const font=minor.has(id)?size*.83:size;
-    const w=font*el.textContent.length*1.07,h=font*1.55;
+    const w=font*el.widthEm,h=font*1.55;
     const R=b.r*scale*(id==='white'?1.25+1.38*clamp(sim.t/700):1);
     const [u,v]=labelDirs[id]||[1,-1];
     let best;
@@ -645,7 +669,7 @@ function drawNames(c){
   names.forEach((el,id)=>{if(!shown.has(id)&&!el.hidden)el.hidden=true});
 }
 function twinOrder(pair){
-  const ashOnTop=sim.focus==='ash'||(sim.focus!=='ember'&&pair.ashNear);
+  const ashOnTop=options.focusFront&&twinInfo[sim.focus]?sim.focus==='ash':pair.ashNear;
   return ashOnTop?[pair.ash,pair.ember]:[pair.ember,pair.ash];
 }
 function hit(x,y){
@@ -680,6 +704,8 @@ function hit(x,y){
 function draw(t){
   const c=ctx;
   c.clearRect(0,0,W,H);
+  const skyBasis=scene3D.basis(-view.yaw,Math.asin(tilt),vertical?-Math.PI/2:0);
+  sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis));
   sky.twinkle(c,t,options.light/100);
   c.save();c.translate(originX,originY);c.scale(scale,scale);
   if(!sim.inside&&!sim.inspectScout){
@@ -689,7 +715,7 @@ function draw(t){
   const depth=b=>b.behindSun?-95:b.depth;
   const ordered=sim.inspectScout?[byId.probe]:sim.inside?[byId.stranger]:[...bodies].sort((a,b)=>depth(a)-depth(b));
   const focus=groupId(sim.focus);
-  if(focus&&!byId[focus].cloaked)ordered.push(...ordered.splice(ordered.indexOf(byId[focus]),1));
+  if(options.focusFront&&focus&&!byId[focus].cloaked)ordered.push(...ordered.splice(ordered.indexOf(byId[focus]),1));
   for(const b of ordered){
     const margin=(b.id==='probe'&&t<45?2800:max(260,b.r*4))*scale;
     if(b.sx+margin<0||b.sy+margin<0||b.sx-margin>W||b.sy-margin>H)continue;

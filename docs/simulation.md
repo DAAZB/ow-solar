@@ -1,8 +1,6 @@
 **剧透警告：文档内容包含《Outer Wilds》与《Echoes of the Eye》剧透。**
 
-**剧透警告：文档内容包含《Outer Wilds》与《Echoes of the Eye》剧透。**
-
-**剧透警告：文档内容包含《Outer Wilds》与《Echoes of the Eye》剧透。**
+**Spoiler warning: The document contains spoilers for ***Outer Wilds*** and ***Echoes of the Eye***.**
 
 # 数据与模拟范围
 
@@ -22,7 +20,7 @@
 - [Eriksonn 的太阳系模拟器](https://www.desmos.com/calculator/cx2vcrh8sf) 用于核对轨道方向、初始相位、双星相对运动和太阳半径曲线。
 - 深空卫星按 [Trifid 数据表 S 列](https://docs.google.com/spreadsheets/d/18N8-L_x8c0Fk8-7kymO0dtDwOE3Qy4SFenQMlGvGa20/edit#range=S1:S14) 的三维初始位置和速度计算极轨。轨道半径 26,000 米，周期 1,317.08 秒，镜头随公转朝向太阳。以升交点为 0°，循环开始时约为 345°，在 [Lore Map 记录的 03:21.279](https://lutiaskokopelli.github.io/stories/outerwilds/owhtml/owdoc/loremap.html) 附近经过 40°。页面按截图和 6.5 × 4.4 × 2.9 米的外形尺寸生成三维模型，零件细节、机身绕镜头方向的转角和信标闪烁频率为近似值。
 - [循环事件表](https://lutiaskokopelli.github.io/stories/outerwilds/owhtml/owdoc/calendar_timeloop.html) 用于确定可见事件时间。不同来源有出入时，可见变化采用事件表的时间。陌生者号的径向运动独立使用 [Lore Map](https://lutiaskokopelli.github.io/stories/outerwilds/owhtml/owdoc/loremap.html) 的距离公式：从 405 秒起以 0.2 m/s² 加速（`strangerDistance = 11894.5368659 + 0.1 × max(0, t − 405)²`）。太阳半径在 600–1260 秒间平滑扩张、1320–1330 秒收缩；1330 秒后的新星冲击波波前按 `wavefront` 记录的到达时刻分段插值。
-- 地壳碎裂、浮岛随风暴运动、探测器飞行与碎片漂移保留可重复的近似动画：碎空星碎裂、白洞喷出与沙漏双星沙柱的随机序列由 `cycle.begin()` 按每轮种子生成，同一轮内可反复回看；软件回退时按 `geometry.js` 的程序几何重建移动网格，时间轴与事件时间不变。眨眼功能不使用摄像头。
+- 地壳碎裂、浮岛随风暴运动、探测器飞行与碎片漂移保留可重复的近似动画：碎空星碎裂、白洞喷出与沙漏双星沙柱的随机序列由 `cycle.begin()` 按每轮种子生成，同一轮内可反复回看；软件回退时按 `geometry.js` 的程序几何重建移动网格，时间轴与事件时间不变。沙漏双星与沙柱共用同一深度层，沙流按与两颗星的前后深度相互遮挡（WebGL 与软件回退一致）；这是显示层的修正，不改变沙柱形成、沙流与退去的时序。眨眼功能不使用摄像头。
 
 ### 事件时间（`site/js/astronomy.js` 的 `schedule`）
 
@@ -51,7 +49,7 @@
 - [Trifid 数据表第 10 行](https://docs.google.com/spreadsheets/d/18N8-L_x8c0Fk8-7kymO0dtDwOE3Qy4SFenQMlGvGa20/edit) 给出余烬双星 +0.05、灰烬双星 +0.07、木炉星 −0.01、碎空星 +0.02、空心灯 −0.2 rad/s。网页将这些值换算为渲染坐标中的角度（`spin`），废岩星则始终以同一面朝向木炉星。深巨星、黑棘星和量子卫星没有额外的整体自转，云层仍会流动。
 - 校验方向时，木炉星相邻两次日出相隔约 415.9 秒，灰烬双星上同一经线朝向余烬双星的间隔约 145.7 秒，与 [Lore Map 的日出和双星对齐记录](https://lutiaskokopelli.github.io/stories/outerwilds/owhtml/owdoc/loremap.html) 相符。白洞站的转速在两个来源中不同，采用数据表的 0.15 rad/s，与 41.89 秒的自转周期一致。
 - 资料没有给出全部天体在循环开始时的地表朝向。木炉星、碎空星和黑棘星保留了为展示地貌选定的初始经度，见 `site/js/astronomy.js` 中的 `displayLongitude`。普通行星自转轴按轨道面法线处理。太阳站按径向定向；探测炮、陌生者号和彗尾使用单独的近似姿态。量子卫星的轨道平面和方向也仍是简化处理。
-- 太阳系使用平行投影，轨道相位与浏览布局分离：浏览模式下为可读性放大天体、缩小相邻天体组并挪开彗星/遮挡（见 `map.js` 的 `fitGroups`、`separate`）；真实轨道距离模式使用统一米制换算（`38 米 = 1 单位`），不做避让。两种模式的轨道相位、时间轴与事件完全一致。
+- 太阳系使用平行投影，轨道相位与显示布局分离：默认真实轨道距离模式使用统一米制换算（`38 米 = 1 单位`），不做避让；关闭后进入浏览模式，为可读性放大天体、缩小相邻天体组并挪开彗星/遮挡（见 `map.js` 的 `fitGroups`、`separate`）。两种模式的轨道相位、时间轴与事件完全一致。背景星空是独立的视觉层，随视角与开启「相对朝向」的聚焦旋转投影，不参与轨道、事件或读数计算；「聚焦时显示在最前」只改变绘制顺序，不改变布局与深度计算。
 
 ## 待办
 

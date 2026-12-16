@@ -21,7 +21,7 @@ canvas, #names, header, #shutter { pointer-events:none }
 #shutter.shut { opacity:1; pointer-events:auto }
 button, input { font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer; -webkit-tap-highlight-color:transparent }
 button { display:flex; align-items:center; justify-content:center; min-width:2.45rem;min-height:2.45rem; transition:color .16s; position:relative }
-button:focus-visible,input:focus-visible { outline:1px solid var(--orange);outline-offset:3px }
+button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--orange);outline-offset:3px }
 button:hover,button[aria-expanded=true],button[aria-pressed=true] { color:var(--orange) }
 button:disabled { opacity:.4; cursor:default }
 button svg { width:1.52rem;height:1.52rem; fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round }
@@ -71,6 +71,15 @@ i { width:1px; height:1.6rem; background:#dcedfa47; margin:0 .65rem }
 .close svg { width:1.25rem }
 label { display:flex;align-items:center; justify-content:space-between }
 #options label { min-height:max(44px,2.7rem);cursor:pointer }
+#language { font:inherit; color:var(--paper); background:#111c29; border:1px solid #91a7b663; border-radius:5px; padding:.35rem .55rem; min-width:48%; cursor:pointer }
+#options input { flex-shrink:0 }
+@media (max-height:900px) and (pointer:fine) {
+  #options { padding-block:1rem }
+  #options h2 { margin-bottom:.55rem; padding-bottom:.65rem }
+  #options .close { top:.65rem }
+  #options label { min-height:clamp(32px,4.45vh,42px) }
+  #hint { margin:.65rem 0; line-height:1.55 }
+}
 #scaleNote,#orbitNote { color:#a8c9d6;font-size:.78rem;line-height:1.45;margin:-.14rem 0 .4rem }
 #readings { font-size:.81rem;line-height:1.7;letter-spacing:.02em;color:#a8c9d6;margin-top:.65rem;font-variant-numeric:tabular-nums }
 #inspectScout { display:inline-flex;margin-top:.7rem;font-size:.82rem;padding:.39rem .61rem }
@@ -191,4 +200,27 @@ body:has(.panel:not([hidden])) #detail { visibility:hidden }
   #detail { top:49% }
   #detail .eyebrow { display:none }
   #eventInfo,#atmosphere { margin-top:.3rem }
+}
+
+html:lang(en) { font-family:"Segoe UI",system-ui,sans-serif }
+:lang(en) h1 { letter-spacing:.04em }
+:lang(en) .small,:lang(en) #reset { letter-spacing:.02em }
+:lang(en) #options { width:min(22rem,92vw) }
+:lang(en) #options label { gap:.5rem }
+:lang(en) #language { min-width:40% }
+:lang(en) #catalog { width:min(31rem,92vw) }
+:lang(en) #entries button { white-space:normal; text-align:left; line-height:1.25 }
+:lang(en) #entries canvas { flex-shrink:0 }
+:lang(en) #detail h2 { font-size:clamp(1.35rem,2.1vw,1.95rem); letter-spacing:.02em }
+:lang(en) #detail .eyebrow,:lang(en) label[for=language] span[lang=zh-CN] { display:none }
+:lang(en) #detail p { line-height:1.55 }
+:lang(en) #twinTarget { flex-wrap:wrap }
+:lang(en) #print span { max-width:7.2rem; line-height:1.35 }
+@media (max-width:680px) {
+  :lang(en) h1 { font-size:1.22rem }
+  :lang(en) #entries { grid-template-columns:1fr }
+}
+@media (max-height:520px), (max-aspect-ratio:91/100) and (max-height:730px) {
+  :lang(en) #detail p { line-height:1.35 }
+  :lang(en) #twinTarget label { min-height:32px }
 }

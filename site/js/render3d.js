@@ -7,7 +7,7 @@ const scene3D=(()=>{
   uniform mat3 basis;
   uniform vec4 center;
   uniform vec2 screen;
-  uniform float time,melt;
+  uniform float time,melt,depthScale;
   uniform int portal,readout;
   layout(std140) uniform Movements { mat4 poses[256]; };
   out vec3 local,world,color;
@@ -45,7 +45,7 @@ const scene3D=(()=>{
     kind=int(flags.x);
     world=basis*p;
     vec2 xy=center.xy+vec2(world.x,-world.y)*center.z;
-    gl_Position=vec4((2.*xy/screen-1.)*vec2(1.,-1.),center.w-world.z*.016,1.);
+    gl_Position=vec4((2.*xy/screen-1.)*vec2(1.,-1.),center.w-world.z*depthScale,1.);
   }`;
   const fragment=`#version 300 es
   precision highp float;
@@ -242,9 +242,10 @@ const scene3D=(()=>{
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     uniform={};offsets={};
-    for(const name of ['screen','basis','center','light','time','brightness','portal','readout','melt','cloudOpacity','lampsOnly'])
+    for(const name of ['screen','basis','center','light','time','brightness','portal','readout','melt','cloudOpacity','lampsOnly','depthScale'])
       uniform[name]=gl.getUniformLocation(program,name);
     gl.uniform1f(uniform.cloudOpacity,1);
+    gl.uniform1f(uniform.depthScale,.016);
     gl.uniformBlockBinding(program,gl.getUniformBlockIndex(program,'Movements'),0);
     const poses=gl.createBuffer();
     gl.bindBufferBase(gl.UNIFORM_BUFFER,0,poses);
@@ -313,7 +314,20 @@ const scene3D=(()=>{
     const [count,offset]=offsets[id];
     gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_INT,offset);
   }
-  function draw(id,x,y,r,yaw=0,pitch=0,roll=0,light=[.48,.55,.68],dim=1,melt=0,transparency=0,radialScale=1){
+  // One layer for the intersecting meshes. Express both centre offsets and
+  // vertex depths in units of the distance from either twin to the midpoint.
+  let twins;
+  function beginTwins(x,y,half){
+    twins={x,y,half};
+    if(active)layer-=.085;
+    else twins.tile=beginTile(x,y,4*half);
+  }
+  function endTwins(){
+    if(active)gl.uniform1f(uniform.depthScale,.016);
+    else paintTile(twins.tile);
+    twins=null;
+  }
+  function draw(id,x,y,r,yaw=0,pitch=0,roll=0,light=[.48,.55,.68],dim=1,melt=0,transparency=0,radialScale=1,depth=0){
     const limit=(id==='hole'?3.05:id==='comet'?2.6:2)*r;
     if(x<-limit||x>width+limit||y<-limit||y>height+limit)return;
     const rotation=cameraBasis(yaw,pitch,roll,(id==='interior'||id==='stranger'&&(!active||typeof proxyData==='undefined'))?-t*.05:0);
@@ -325,9 +339,13 @@ const scene3D=(()=>{
       readout=segments[Math.floor(deg/100)]|(segments[Math.floor(deg/10)%10]<<7)|(segments[deg%10]<<14);
       if(active)gl.uniform1i(uniform.readout,readout);
     }
-    if(!active)return raster(id==='interior'?'stranger':id,x,y,r,rotation,light,dim,melt,transparency);
+    if(!active)return raster(id==='interior'?'stranger':id,x,y,r,rotation,light,dim,melt,transparency,depth);
     gl.uniformMatrix3fv(uniform.basis,false,rotation);
-    gl.uniform4f(uniform.center,x,y,r,layer-=.085);
+    if(twins){
+      const k=.016/twins.half;
+      gl.uniform1f(uniform.depthScale,k*r);
+      gl.uniform4f(uniform.center,x,y,r,layer-depth*k);
+    }else gl.uniform4f(uniform.center,x,y,r,layer-=.085);
     gl.uniform3fv(uniform.light,light);
     gl.uniform1f(uniform.brightness,dim);
     gl.uniform1f(uniform.melt,melt);
@@ -403,20 +421,30 @@ const scene3D=(()=>{
   // Depth-buffered software renderer used when WebGL is unavailable.
   const cpu=surface(1);
   let pixels,zbuf,lampPixels;
-  function raster(id,x,y,r,m,light,dim,melt,transparency){
-    const span=id==='hole'?6.2:id==='comet'?4.2:3.8;
-    const size=clamp(Math.ceil(r*ratio*span),12,768),half=size/2;
+  function beginTile(x,y,side){
+    const size=clamp(Math.ceil(side*ratio),12,768);
     if(cpu.canvas.width<size){
       cpu.canvas.width=cpu.canvas.height=size;
       pixels=cpu.createImageData(size,size);zbuf=new Float32Array(size*size);
     }
     pixels.data.fill(0);zbuf.fill(-Infinity);
+    return {x,y,side,size};
+  }
+  function paintTile({x,y,side,size}){
+    cpu.putImageData(pixels,0,0,0,0,size+1,size+1);
+    target.drawImage(cpu.canvas,0,0,size,size,x-side/2,y-side/2,side,side);
+  }
+  function raster(id,x,y,r,m,light,dim,melt,transparency,depth){
+    const span=id==='hole'?6.2:id==='comet'?4.2:3.8;
+    const tile=twins?.tile||beginTile(x,y,r*span);
+    const {size,side}=tile,kPixel=size/side;
+    const cx=size/2+(x-tile.x)*kPixel,cy=size/2+(y-tile.y)*kPixel,cz=twins?depth*kPixel:0;
     const lamps=id==='scout'&&scout;
     if(lamps){
       if(lampPixels?.width!==cpu.canvas.width)lampPixels=cpu.createImageData(cpu.canvas.width,cpu.canvas.height);
       lampPixels.data.fill(0);
     }
-    const stride=cpu.canvas.width,u=size/span;
+    const stride=cpu.canvas.width,u=r*kPixel;
     const vx=[],vy=[],vz=[];
     const layers=id==='giant'?[transparency>0&&models.sea,models.islands,transparency<1&&models.giant].filter(Boolean):
       id==='hole'?[models.hole,models.brittle]:[models[id]];
@@ -439,9 +467,9 @@ const scene3D=(()=>{
           const coord=i=>a*poses[i]+b*poses[i+4]+c*poses[i+8]+poses[i+12];
           [a,b,c]=[coord(a0),coord(a0+1),coord(a0+2)];
         }
-        vx[j]=half+u*(a*m[0]+b*m[3]+c*m[6]);
-        vy[j]=half-u*(a*m[1]+b*m[4]+c*m[7]);
-        vz[j]=u*(a*m[2]+b*m[5]+c*m[8]);
+        vx[j]=cx+u*(a*m[0]+b*m[3]+c*m[6]);
+        vy[j]=cy-u*(a*m[1]+b*m[4]+c*m[7]);
+        vz[j]=cz+u*(a*m[2]+b*m[5]+c*m[8]);
       }
       const a=vx[1]-vx[0],b=vy[1]-vy[0],c=vz[1]-vz[0];
       const d=vx[2]-vx[0],e=vy[2]-vy[0],f=vz[2]-vz[0];
@@ -469,8 +497,7 @@ const scene3D=(()=>{
         pixels.data[off*4+3]=cloud&&!over?255*(1-transparency):255;
       }
     }
-    cpu.putImageData(pixels,0,0,0,0,size+1,size+1);
-    target.drawImage(cpu.canvas,0,0,size,size,x-span*r/2,y-span*r/2,span*r,span*r);
+    if(!twins)paintTile(tile);
     if(lamps){
       const crop=3.2*u,edge=(size-crop)/2;
       cpu.putImageData(lampPixels,0,0,0,0,size,size);
@@ -478,5 +505,5 @@ const scene3D=(()=>{
       mask.drawImage(cpu.canvas,edge,edge,crop,crop,0,0,256,256);
     }
   }
-  return {draw,begin,end,basis,cameraBasis,rotate,get accelerated(){return active}};
+  return {draw,begin,end,beginTwins,endTwins,basis,cameraBasis,rotate,get accelerated(){return active}};
 })();

@@ -171,10 +171,14 @@ let overviewLabel;
 function drawAxes(c){
   if(overviewLabel===undefined)overviewLabel=screenMap.getAttribute('aria-label');
   const summary=focusAxes.map(a=>{
-    const name=(twinInfo[a.id]||bodiesInfo[a.id])[0];
+    const name=bodyName(twinInfo[a.id]||bodiesInfo[a.id]);
+    if(options.language==='en'){
+      if(a.station)return name+' rotation axis';
+      return name+' rotation axis, '+(abs(a.depth)<.01?'side view':(a.depth>0?'north':'south')+' pole facing you');
+    }
     if(a.station)return name+'自转轴';
     return name+'自转轴，'+(abs(a.depth)<.01?'南北极侧视':(a.depth>0?'北极':'南极')+'朝向观察者');
-  }).join('。')||overviewLabel;
+  }).join(tr('。','. '))||overviewLabel;
   if(screenMap.getAttribute('aria-label')!==summary)screenMap.setAttribute('aria-label',summary);
   if(!focusAxes.length||blend<.55)return;
   const pair=sim.focus==='twins',u=clamp(min(W,H)/820,.86,1.5);
@@ -218,7 +222,7 @@ function drawAxes(c){
       circle(c,px,py,radius,color);
       if(!near)circle(c,px,py,radius-1.6*u,'#081420');
       if(station)continue;
-      const text=pair?(north?'N':'S'):(north?'N 北极':'S 南极');
+      const text=pair?(north?'N':'S'):(north?tr('N 北极','N North Pole'):tr('S 南极','S South Pole'));
       const w=c.measureText(text).width/2+4*u,h=size*.76;
       const lx=clamp(ex+ax*(w+3*u),w+5,right-w-5);
       let ly=clamp(ey+ay*(h+3*u),h+5,bottom-h-5);
