@@ -1,0 +1,25 @@
+{
+  "name": "ow-solar",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Outer Wilds solar system map — an interactive, offline-friendly fan visualization of the Outer Wilds planetary system.",
+  "license": "MIT",
+  "author": "DAAZB <zbo2000@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DAAZB/ow-solar.git"
+  },
+  "homepage": "https://daazb.github.io/ow-solar/",
+  "bugs": {
+    "url": "https://github.com/DAAZB/ow-solar/issues"
+  },
+  "scripts": {
+    "test": "node tests/run.cjs",
+    "test:offline": "node tests/layout.cjs",
+    "serve": "node tools/serve.cjs",
+    "build:single": "node tools/bundle.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.1"
+  }
+}

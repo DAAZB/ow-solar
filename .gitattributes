@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+*.jpg binary
+*.png binary
+
+# Generated mesh payload: a very long single line, keep it out of diffs and language stats.
+site/js/proxies.js linguist-generated=true -diff

@@ -1,0 +1,24 @@
+# Dependencies, build output and test artefacts
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.log
+
+# Local migration notes (working document; not published)
+/MIGRATION.md
+
+# Local model assets (not redistributed; see README.md)
+/ref/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

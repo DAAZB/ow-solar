@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>星际拓荒 · 三维太阳系星图</title>
+  <link rel="stylesheet" href="map.css">
+  <script defer src="js/sky.js"></script>
+  <script defer src="js/astronomy.js"></script>
+  <script defer src="js/geometry.js"></script>
+  <script defer src="js/proxies.js"></script>
+  <script defer src="js/mesh.js"></script>
+  <script defer src="js/cycle.js"></script>
+  <script defer src="js/render3d.js"></script>
+  <script defer src="js/effects.js"></script>
+  <script defer src="js/map.js"></script>
+  <script defer src="js/controls.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="mute" viewBox="0 0 24 24"><path d="M12 4 6 9H3v6h3l6 5zM16 10l5 5m0-5-5 5"/></symbol>
+    <symbol id="volume" viewBox="0 0 24 24"><path d="M12 4 6 9H3v6h3l6 5zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="contract" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><path d="m9.9 2-.6 2.3-2.4 1.4L4.6 5 2.4 8.7l1.8 1.9v2.8l-1.8 1.9L4.6 19l2.3-.7 2.4 1.4.6 2.3h4.2l.6-2.3 2.4-1.4 2.3.7 2.2-3.7-1.8-1.9v-2.8l1.8-1.9L19.4 5l-2.3.7-2.4-1.4-.6-2.3z"/><circle cx="12" cy="12" r="3.4"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.8"/><ellipse cx="12" cy="12" rx="12" ry="3.4" transform="rotate(-33 12 12)"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.5"/><path d="M1 12h4m14 0h4M12 1v4m0 14v4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M5.7 5h4.5v14H5.7zm8.1 0h4.5v14h-4.5z"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  </svg>
+  <main aria-label="太阳系星图" id="space">
+    <canvas id="stars" aria-hidden="true"></canvas>
+    <canvas id="scene" role="img" aria-label="太阳系三维星图，可通过天体索引选择和旋转模型"></canvas>
+    <div id="names" aria-label="天体"></div>
+  </main>
+  <div id="hud">
+    <header>
+      <svg id="patch" viewBox="0 0 76 72" aria-hidden="true">
+        <path d="M34 6q4-7 8 0l30 54q4 7-5 7H9q-9 0-5-7z" stroke="#ffab62" stroke-width="2.6" fill="#0a1018"/>
+        <path d="M38 8 68 62H8Z" fill="none" stroke="#d58147" stroke-width="1"/>
+        <path fill="#ff974b" d="M12 61q10-8 17-9l7-16h4l7 16q8 1 17 9z"/>
+        <path fill="#ffe4ad" d="M32 59 38 34l6 25-6-7z"/>
+        <path fill="#fff5dd" d="M38 15q-6 7-4 17l-4 8 6-4h4l6 4-4-8q2-10-4-17"/>
+        <circle cx="38" cy="26" r="2" fill="#122235"/>
+        <path id="fir" d="M20 42 14 53h3l-6 8h18l-6-8h3Z" fill="#090e15"/>
+        <use href="#fir" x="36"/>
+        <g fill="#ffe3b5"><path d="m28 30 1 4 3 1-3 1-1 4-1-4-3-1 3-1zM51 38l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/><circle cx="45" cy="26" r="1.4"/><circle cx="26" cy="45" r="1.4"/></g>
+      </svg>
+      <div><h1>星际拓荒</h1><div class="en">OUTER WILDS</div></div>
+    </header>
+    <nav aria-label="星图工具">
+      <button id="atlas" aria-label="天体索引" aria-expanded="false"><svg><use href="#list"/></svg></button>
+      <button id="sound" aria-label="开启环境音" aria-pressed="false"><svg><use href="#mute"/></svg></button>
+      <button id="settings" aria-label="星图设置" aria-expanded="false"><svg><use href="#gear"/></svg></button>
+      <button id="full" aria-label="进入全屏"><svg><use href="#expand"/></svg></button>
+    </nav>
+    <section id="clock" aria-label="时间循环">
+      <button id="time" aria-label="调整循环进度">
+        <svg id="dial" viewBox="0 0 56 56">
+          <circle cx="28" cy="28" r="25" class="track"/>
+          <circle id="arc" cx="28" cy="28" r="25" transform="rotate(-90 28 28)" pathLength="100" stroke-dasharray="100" />
+          <circle cx="28" cy="28" r="20" stroke-dasharray="1.15 3.04" stroke-width="3" stroke-linecap="butt"/>
+          <circle cx="28" cy="28" r="6"/>
+          <path d="M28 15v4m0 18v4M15 28h4m18 0h4M19 19l3 3m12 12 3 3M19 37l3-3m12-12 3-3"/>
+        </svg>
+        <span><span class="small" id="timeLabel">循环剩余</span><span id="count">22:00</span></span>
+      </button>
+      <i></i>
+      <button id="run" aria-label="暂停循环"><svg><use href="#pause"/></svg></button>
+      <button id="speed" aria-label="时间倍率" aria-expanded="false"><span>1×</span><svg><use href="#down"/></svg></button>
+      <div class="popup" id="speeds" hidden></div>
+      <div class="popup" id="timeline" hidden>
+        <label for="seek">循环进度 <output id="elapsed">00:00</output></label>
+        <input id="seek" type="range" min="0" max="1363" value="0">
+        <button class="action" id="restart">重新开始循环</button>
+      </div>
+    </section>
+    <section id="camera" aria-label="视角">
+      <button id="out" aria-label="缩小"><svg><use href="#minus"/></svg></button>
+      <button id="zoom" aria-label="原始缩放">100%</button>
+      <button id="in" aria-label="放大"><svg><use href="#plus"/></svg></button>
+      <i></i>
+      <button id="reset" aria-label="重置视角"><svg><use href="#target"/></svg><span>重置视角</span></button>
+    </section>
+  </div>
+  <button id="print" aria-label="收起量子卫星照片" hidden>
+    <canvas id="snapshot" width="216" height="144"></canvas>
+    <span>量子卫星 · 留影</span>
+    <svg><use href="#close"/></svg>
+  </button>
+  <aside id="catalog" class="popup panel" hidden>
+    <h2>天体索引</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button>
+    <div id="entries"></div>
+  </aside>
+  <aside id="options" class="popup panel" hidden>
+    <h2>星图设置</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button>
+    <label>天体名称<input type="checkbox" id="labels" checked></label>
+    <label>运行轨道<input type="checkbox" id="orbits" checked></label>
+    <label>聚焦时显示自转轴与两极<input type="checkbox" id="poles" checked></label>
+    <label>真实轨道距离<input type="checkbox" id="realScale" aria-describedby="scaleNote" checked></label>
+    <p id="scaleNote">按米制比例显示 · 投影中可能互相遮挡</p>
+    <label>反转拖动旋转<input type="checkbox" id="inverted" checked></label>
+    <label>聚焦时保持相对朝向<input type="checkbox" id="orbitFocus" checked aria-describedby="orbitNote"></label>
+    <p id="orbitNote">拖动时绕天体转动视角，保持天体与周围环境的相对朝向。</p>
+    <label>闲置时隐藏界面<input type="checkbox" id="autoHide"></label>
+    <label>星空亮度<input type="range" min="0" max="100" id="light" value="80"></label>
+    <label>环境音量<input type="range" min="0" max="100" id="level" value="30"></label>
+    <p id="hint">拖动旋转星图，滚轮缩放。按住 Shift 拖动平移，单击天体跟随观察。</p>
+    <button id="signal" class="action">追踪深空卫星信号</button>
+    <p id="notice">非官方同人作品 · © 2026 DAAZB · <a href="https://github.com/DAAZB/ow-solar/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/DAAZB/ow-solar#素材来源与权利声明" target="_blank" rel="noopener">素材来源与侵权删除</a> · <a href="https://www.mobiusdigitalgames.com/fan-content-policy.html" target="_blank" rel="noopener">Mobius 同人内容政策</a></p>
+  </aside>
+  <aside id="detail" hidden>
+    <div class="eyebrow"></div>
+    <div id="detailTitle"><h2></h2><button class="close" aria-label="返回星图"><svg><use href="#close"/></svg></button></div>
+    <div id="twinTarget" role="radiogroup" aria-label="沙漏双星聚焦目标" hidden>
+      <label><input type="radio" name="twin" value="twins"><span>整体</span></label>
+      <label><input type="radio" name="twin" value="ash"><span>灰烬双星</span></label>
+      <label><input type="radio" name="twin" value="ember"><span>余烬双星</span></label>
+    </div>
+    <p></p>
+    <div id="readings" hidden></div>
+    <div id="atmosphere" hidden>
+      <label for="cloudRange">大气透明度</label>
+      <output id="cloudValue" for="cloudRange">0%</output>
+      <input type="range" id="cloudRange" min="0" max="100" step="1" value="0" aria-valuetext="0%">
+    </div>
+    <div id="quantum" hidden><button class="action" id="photo">拍照</button><button class="action" id="blink">眨眼</button></div>
+    <button class="action" id="approach" hidden>靠近观察</button>
+    <button class="action" id="interior" hidden>查看环内</button>
+    <button class="action" id="inspectScout" hidden>查看探测器</button>
+    <div id="eventInfo" hidden><output id="eventText"></output><button class="action" id="eventJump" hidden></button><button class="action" id="towerJump" hidden>追踪高塔</button></div>
+    <small id="dragTip"><svg aria-hidden="true"><use href="#list"/></svg><span id="dragText">拖动环绕观察</span></small>
+  </aside>
+  <div id="toast" role="status"></div>
+  <div id="shutter"></div>
+</body>
+</html>
