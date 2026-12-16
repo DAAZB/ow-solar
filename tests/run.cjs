@@ -133,7 +133,23 @@ async function openPage(browser) {
   page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(30000);
   const waitForFunction = page.waitForFunction.bind(page);
-  page.waitForFunction = (fn, arg, options) => waitForFunction(fn, arg, { polling: 100, timeout: 30000, ...(options || {}) });
+  page.waitForFunction = async (fn, arg, options) => {
+    const t0 = Date.now();
+    try { return await waitForFunction(fn, arg, { polling: 100, timeout: 30000, ...(options || {}) }); }
+    finally { const dt = Date.now() - t0; if (dt > 1500) console.log('  [wait ' + dt + 'ms]'); }
+  };
+  const rawClick = page.click.bind(page);
+  page.click = async (selector, options) => {
+    const t0 = Date.now();
+    try { return await rawClick(selector, options); }
+    finally { const dt = Date.now() - t0; if (dt > 1500) console.log('  [click ' + selector + ' ' + dt + 'ms]'); }
+  };
+  const rawEvaluate = page.evaluate.bind(page);
+  page.evaluate = async (...args) => {
+    const t0 = Date.now();
+    try { return await rawEvaluate(...args); }
+    finally { const dt = Date.now() - t0; if (dt > 1500) console.log('  [eval ' + dt + 'ms]'); }
+  };
   const state = { pageerrors: [], consoleErrors: [], requests: [], badResponses: [], failed: [] };
   page.on('pageerror', error => state.pageerrors.push(String((error && error.message) || error)));
   page.on('console', message => {
@@ -355,6 +371,12 @@ async function main() {
         await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、无桌面宿主残留', async () => {
           await page.goto(base + '/', { waitUntil: 'load' });
           await ready(page);
+          const frameMs = await page.evaluate(() => new Promise(resolve => {
+            let n = 0, t0 = 0;
+            const tick = () => { if (++n === 1) t0 = performance.now(); if (n === 4) resolve((performance.now() - t0) / 3); else requestAnimationFrame(tick); };
+            requestAnimationFrame(tick);
+          }));
+          console.log('  [frame ' + Math.round(frameMs) + 'ms]');
           assert.equal(await page.evaluate(() => typeof proxyData), 'object');
           assert.equal(await page.evaluate(() => Object.keys(proxyData).length), 15);
           assert.equal(await page.evaluate(() => Object.keys(proxyData).includes('scout')), true);
