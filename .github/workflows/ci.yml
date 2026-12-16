@@ -27,4 +27,6 @@ jobs:
       - name: Offline layout regression
         run: npm run test:offline
       - name: Browser regression
+        env:
+          DEBUG: "1"
         run: npm test
