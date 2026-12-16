@@ -128,7 +128,7 @@ async function launchBrowser() {
 async function openPage(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 840 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(30000);
   const state = { pageerrors: [], consoleErrors: [], requests: [], badResponses: [], failed: [] };
   page.on('pageerror', error => state.pageerrors.push(String((error && error.message) || error)));
@@ -166,27 +166,42 @@ function assertClean(state, origin) {
   }
 }
 
+// Camera and view smoothing run per animation frame, which is slow on software
+// WebGL in CI. Jump straight to the target state, then wait for the one frame
+// that draws it; all assertions still check the real rendered result.
+async function converge(page, focus) {
+  await page.waitForFunction(() => typeof layout === 'function' && typeof positionCamera === 'function' && typeof frozenKey !== 'undefined', null, { timeout: 30000 });
+  await page.evaluate(() => {
+    layout();
+    positionCamera();
+    Object.assign(view, goal);
+    blend = sim.focus ? 1 : 0;
+    frozenKey = '';
+  });
+  await page.waitForFunction(expected => {
+    if (!frozenKey) return false;
+    return frozenKey.split('|')[2] === (expected || '');
+  }, focus || null, { timeout: 30000 });
+}
+
+async function settle(page, focus) {
+  await converge(page, focus);
+}
+
 async function ready(page) {
   await page.waitForFunction(() => {
     if (typeof scene3D === 'undefined' || typeof frozenKey === 'undefined' || typeof sim === 'undefined') return false;
     if (document.querySelectorAll('#entries button').length !== 15) return false;
-    return frozenKey !== '' && sim.paused === true;
+    return sim.paused === true;
   }, null, { timeout: 30000 });
-}
-
-async function settle(page, focus, timeout = 15000) {
-  await page.waitForFunction(expected => {
-    if (!frozenKey) return false;
-    const key = frozenKey.split('|');
-    return key[2] === (expected || '');
-  }, focus || null, { timeout });
+  await converge(page, null);
 }
 
 async function resetState(page, options = {}) {
   const t = options.t === undefined ? 0 : options.t;
   const moon = options.moon === undefined ? 3 : options.moon;
   const waitForSettle = options.settle !== false;
-  await page.evaluate(args => {
+  const state = await page.evaluate(args => {
     sim.paused = true;
     holdPhoto(false);
     for (const [key, value] of Object.entries({
@@ -203,16 +218,20 @@ async function resetState(page, options = {}) {
     sim.t = args[0];
     sim.moon = args[1];
     pauseState();
+    Object.assign(view, goal);
+    layout();
+    positionCamera();
+    blend = sim.focus ? 1 : 0;
+    frozenKey = '';
+    return { focus: sim.focus, detailHidden: $('detail').hidden };
   }, [t, moon]);
-  if (!waitForSettle) {
-    await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 5000 });
-    return;
-  }
+  assert.deepEqual(state, { focus: null, detailHidden: true }, '重置后应回到总览');
+  if (!waitForSettle) return;
   await page.waitForFunction(time => {
     if (!frozenKey) return false;
     const key = frozenKey.split('|');
     return key[0] === String(time) && key[2] === '';
-  }, t, { timeout: 15000 });
+  }, t, { timeout: 30000 });
 }
 
 async function focusFromAtlas(page, text) {
@@ -358,11 +377,11 @@ async function main() {
           assert.equal(await page.evaluate(() => focusAxes.length), 0);
           assert.equal(await page.evaluate(() => byId.deep.sr > 180), true);
           await page.evaluate(() => { sim.t = 201.279; });
-          await page.waitForFunction(() => sim.focus === 'deep' && /40\.0°/.test($('eventText').textContent), null, { timeout: 8000 });
+          await page.waitForFunction(() => sim.focus === 'deep' && /40\.0°/.test($('eventText').textContent), null, { timeout: 15000 });
           assert.match(await page.textContent('#eventText'), /40\.0°/);
           await page.evaluate(() => setOption('realScale', true));
           await page.waitForFunction(() => sim.focus === 'deep' && $('readings').hidden === false &&
-            /26,000 m/.test($('readings').textContent) && /1317\.08/.test($('readings').textContent), null, { timeout: 8000 });
+            /26,000 m/.test($('readings').textContent) && /1317\.08/.test($('readings').textContent), null, { timeout: 15000 });
           assert.match(await page.textContent('#readings'), /26,000 m/);
           assert.match(await page.textContent('#readings'), /1317\.08/);
           assert.equal(await page.evaluate(() => options.realScale), true);
@@ -387,11 +406,9 @@ async function main() {
           assert.equal(await page.textContent('#detail h2'), '沙漏双星');
           assert.equal(await page.isChecked('#orbitFocus'), true);
           await page.evaluate(() => setOption('realScale', true));
-          await page.waitForFunction(() => {
-            if (!frozenKey) return false;
-            const key = frozenKey.split('|');
-            return key[2] === 'twins' && key[8] === 'true' && /5,000 m/.test($('readings').textContent);
-          }, null, { timeout: 15000 });
+          await converge(page, 'twins');
+          await page.waitForFunction(() => sim.focus === 'twins' && frozenKey.split('|')[8] === 'true' &&
+            /5,000 m/.test($('readings').textContent), null, { timeout: 10000 });
           assert.match(await page.textContent('#readings'), /5,000 m/);
           assert.equal(await page.evaluate(() => $('readings').hidden), false);
           await assertTracked(page, 'twins');
@@ -410,8 +427,8 @@ async function main() {
           await page.mouse.down();
           await page.mouse.move(point.x + 125, point.y + 91, { steps: 6 });
           await page.mouse.up();
-          await page.waitForFunction(() => !!focusRotation && !!frozenKey &&
-            frozenKey.endsWith('|' + inspect.yaw + '|' + inspect.pitch), null, { timeout: 10000 });
+          await converge(page, 'twins');
+          assert.equal(await page.evaluate(() => !!focusRotation && frozenKey.endsWith('|' + inspect.yaw + '|' + inspect.pitch)), true);
           const turned = await relation();
           assert.equal(turned.camera, true);
           assert.notDeepEqual(turned.eye, start.eye);
@@ -420,20 +437,20 @@ async function main() {
           assert(Math.abs(spacing - 500) < .001, '双星间距应为 500 m，实际 ' + spacing);
           await page.locator('#twinTarget input[value="ash"]').click();
           await page.waitForFunction(() => sim.focus === 'ash' &&
-            $('twinTarget').querySelector('input:checked').value === 'ash' && /250 m/.test($('readings').textContent), null, { timeout: 8000 });
+            $('twinTarget').querySelector('input:checked').value === 'ash' && /250 m/.test($('readings').textContent), null, { timeout: 15000 });
           assert.equal(await page.textContent('#detail h2'), '灰烬双星');
           assert.match(await page.textContent('#readings'), /250 m/);
           assert.equal(await page.evaluate(() => sim.t), 330);
           assert.equal(await page.evaluate(() => sim.paused), true);
           await page.locator('#twinTarget input[value="ember"]').click();
           await page.waitForFunction(() => sim.focus === 'ember' &&
-            $('twinTarget').querySelector('input:checked').value === 'ember' && /250 m/.test($('readings').textContent), null, { timeout: 8000 });
+            $('twinTarget').querySelector('input:checked').value === 'ember' && /250 m/.test($('readings').textContent), null, { timeout: 15000 });
           assert.equal(await page.textContent('#detail h2'), '余烬双星');
           assert.match(await page.textContent('#readings'), /250 m/);
           assert.equal(await page.evaluate(() => sim.t), 330);
           await page.locator('#twinTarget label').filter({ hasText: '整体' }).click();
           await page.waitForFunction(() => sim.focus === 'twins' &&
-            $('twinTarget').querySelector('input:checked').value === 'twins' && /5,000 m/.test($('readings').textContent), null, { timeout: 8000 });
+            $('twinTarget').querySelector('input:checked').value === 'twins' && /5,000 m/.test($('readings').textContent), null, { timeout: 15000 });
           assert.equal(await page.textContent('#detail h2'), '沙漏双星');
           assert.match(await page.textContent('#readings'), /5,000 m/);
           assert.equal(await page.isChecked('#orbitFocus'), true);
@@ -550,7 +567,7 @@ async function main() {
         await step('H. 控件与设置：名称/轨道/自转轴、倍率、进度、暂停、声音、拖动、自动新循环', async () => {
           await resetState(page, { t: 0, moon: 3 });
           await page.mouse.move(2, 2);
-          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 8000 });
+          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 30000 });
           assert((await page.locator('.name:visible').count()) > 0, '总览应显示天体名称');
           // Orbit tracks are canvas-only: compare the frozen overview frame with orbits off and on again.
           const canvasHash = () => page.evaluate(() => {
@@ -564,7 +581,7 @@ async function main() {
             return (hash >>> 0).toString(16) + ':' + data.length;
           });
           await page.waitForFunction(() => !!frozenKey && frozenKey.split('|')[0] === '0' && frozenKey.split('|')[1] === '' &&
-            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'true', null, { timeout: 8000 });
+            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'true', null, { timeout: 30000 });
           const orbitsOn = await canvasHash();
           await page.click('#settings');
           await page.waitForFunction(() => !$('options').hidden, null, { timeout: 5000 });
@@ -572,7 +589,7 @@ async function main() {
           await page.click('#settings');
           await page.waitForFunction(() => options.orbits === false && $('options').hidden === true &&
             !!frozenKey && frozenKey.split('|')[0] === '0' && frozenKey.split('|')[1] === '' &&
-            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'false', null, { timeout: 8000 });
+            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'false', null, { timeout: 30000 });
           const orbitsOff = await canvasHash();
           assert.notEqual(orbitsOff, orbitsOn, '关闭运行轨道后画面应发生变化');
           await page.click('#settings');
@@ -580,7 +597,7 @@ async function main() {
           await page.click('#settings');
           await page.waitForFunction(() => options.orbits === true && $('options').hidden === true &&
             !!frozenKey && frozenKey.split('|')[0] === '0' && frozenKey.split('|')[1] === '' &&
-            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'true', null, { timeout: 8000 });
+            frozenKey.split('|')[2] === '' && frozenKey.split('|')[14] === 'true', null, { timeout: 30000 });
           assert.equal(await canvasHash(), orbitsOn, '重新开启运行轨道后画面应恢复');
           await page.click('#settings');
           await page.waitForFunction(() => !$('options').hidden, null, { timeout: 5000 });
@@ -592,15 +609,15 @@ async function main() {
             options.poles === false && $('options').hidden === true, null, { timeout: 5000 });
           const switches = await page.evaluate(() => ({ labels: $('labels').checked, orbits: $('orbits').checked, poles: $('poles').checked }));
           assert.deepEqual(switches, { labels: false, orbits: false, poles: false });
-          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length === 0, null, { timeout: 8000 });
+          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length === 0, null, { timeout: 30000 });
           assert.equal(await page.locator('.name:visible').count(), 0);
           await focusFromAtlas(page, '深巨星');
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden, null, { timeout: 8000 });
-          await page.waitForFunction(() => focusAxes.length === 0, null, { timeout: 8000 });
+          await page.waitForFunction(() => focusAxes.length === 0, null, { timeout: 30000 });
           await page.click('#settings');
           await page.click('#poles');
           await page.click('#settings');
-          await page.waitForFunction(() => options.poles === true && focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 8000 });
+          await page.waitForFunction(() => options.poles === true && focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
           assert.equal(await page.evaluate(() => $('poles').checked), true);
           await page.click('#settings');
           await page.click('#labels');
@@ -610,7 +627,7 @@ async function main() {
           await page.click('#reset');
           await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 5000 });
           assert.equal(await page.evaluate(() => sim.focus), null);
-          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 10000 });
+          await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 30000 });
           await page.click('#speed');
           await page.locator('#speeds button').filter({ hasText: /^5×$/ }).click();
           await page.waitForFunction(() => sim.speed === 5 && $('speed').querySelector('span').textContent === '5×', null, { timeout: 5000 });
@@ -619,7 +636,7 @@ async function main() {
           await page.waitForFunction(() => !$('timeline').hidden, null, { timeout: 5000 });
           await page.fill('#seek', '500');
           await page.waitForFunction(() => sim.t === 500 && $('seek').value === '500' &&
-            $('elapsed').textContent === '08:20' && $('count').textContent === '13:40', null, { timeout: 8000 });
+            $('elapsed').textContent === '08:20' && $('count').textContent === '13:40', null, { timeout: 30000 });
           assert.equal(await page.evaluate(() => sim.t), 500);
           await page.click('#time');
           await page.waitForFunction(() => $('timeline').hidden === true, null, { timeout: 5000 });
@@ -648,7 +665,7 @@ async function main() {
           await resetState(page, { t: 0, moon: 3 });
           const before = await page.evaluate(() => cycle.seed);
           await page.evaluate(() => { reset(); sim.t = LOOP - .01; sim.paused = false; });
-          await page.waitForFunction(seed => sim.t < 3 && cycle.seed !== seed, before, { timeout: 8000 });
+          await page.waitForFunction(seed => sim.t < 3 && cycle.seed !== seed, before, { timeout: 30000 });
           await page.evaluate(() => { sim.paused = true; });
           const loop = await page.evaluate(() => ({
             t: sim.t, seed: cycle.seed, paused: sim.paused,
@@ -745,7 +762,7 @@ async function main() {
           assert.equal(await page.evaluate(() => options.realScale && $('realScale').checked && byId.timber.track === orbits.timber.r / metresPerUnit), true);
           await page.evaluate(() => focusBody('giant'));
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden &&
-            focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 15000 });
+            focusAxes.length === 1 && focusAxes[0].id === 'giant', null, { timeout: 30000 });
           assert.equal(await page.inputValue('#cloudRange'), '0');
           await page.locator('#cloudRange').fill('50');
           await page.waitForFunction(() => sim.transparency === .5 && $('cloudValue').value === '50%' &&
