@@ -126,10 +126,14 @@ async function launchBrowser() {
 }
 
 async function openPage(browser) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 840 }, reducedMotion: 'reduce' });
+  // Keep the desktop layout at 1440x840 but render at 0.5x DPR: software WebGL in
+  // CI is otherwise slow enough for per-frame polling to exceed short timeouts.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 840 }, deviceScaleFactor: 0.5, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(30000);
+  const waitForFunction = page.waitForFunction.bind(page);
+  page.waitForFunction = (fn, arg, options) => waitForFunction(fn, arg, { polling: 100, timeout: 30000, ...(options || {}) });
   const state = { pageerrors: [], consoleErrors: [], requests: [], badResponses: [], failed: [] };
   page.on('pageerror', error => state.pageerrors.push(String((error && error.message) || error)));
   page.on('console', message => {
@@ -392,7 +396,7 @@ async function main() {
           assert.equal(jumped.paused, true);
           assert.equal(jumped.t, 201.279);
           await page.click('#reset');
-          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 5000 });
+          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 15000 });
           assert.equal(await page.evaluate(() => sim.focus), null);
         });
 
@@ -473,7 +477,7 @@ async function main() {
           assert.equal(await page.evaluate(() => sim.transparency), 1);
           assert.equal(await page.evaluate(() => $('cloudRange').getAttribute('aria-valuetext')), '100%');
           await page.click('#detail .close');
-          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 5000 });
+          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 15000 });
           assert.equal(await page.isVisible('#cloudRange'), false);
           await page.evaluate(() => focusBody('giant'));
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden, null, { timeout: 8000 });
@@ -501,7 +505,7 @@ async function main() {
           await page.click('#inspectScout');
           await page.waitForFunction(() => sim.inspectScout === true && sim.focus === 'probe', null, { timeout: 8000 });
           await page.click('#reset');
-          await page.waitForFunction(() => sim.focus === null && sim.inspectScout === false && $('detail').hidden === true, null, { timeout: 5000 });
+          await page.waitForFunction(() => sim.focus === null && sim.inspectScout === false && $('detail').hidden === true, null, { timeout: 15000 });
           assert.equal(await page.evaluate(() => sim.inspectScout), false);
           const glow = await scoutGlowCounts(page);
           assert(glow.every(n => n > 25), 'WebGL 探测器缺少紫色光晕: ' + JSON.stringify(glow));
@@ -530,7 +534,7 @@ async function main() {
             $('interior').textContent === '查看环内', null, { timeout: 8000 });
           await page.click('#reset');
           await page.waitForFunction(() => sim.focus === null && sim.inside === false && sim.interior === false &&
-            $('detail').hidden === true, null, { timeout: 5000 });
+            $('detail').hidden === true, null, { timeout: 15000 });
           assert.equal(await page.evaluate(() => sim.inside), false);
         });
 
@@ -625,7 +629,7 @@ async function main() {
           await page.click('#settings');
           await page.waitForFunction(() => options.labels === true && options.orbits === true && $('options').hidden === true, null, { timeout: 5000 });
           await page.click('#reset');
-          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 5000 });
+          await page.waitForFunction(() => sim.focus === null && $('detail').hidden === true, null, { timeout: 15000 });
           assert.equal(await page.evaluate(() => sim.focus), null);
           await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 30000 });
           await page.click('#speed');

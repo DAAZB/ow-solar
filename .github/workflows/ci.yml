@@ -29,4 +29,5 @@ jobs:
       - name: Browser regression
         env:
           DEBUG: "1"
+          OW_TEST_TIMEOUT: "300000"
         run: npm test
