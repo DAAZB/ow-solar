@@ -52,8 +52,14 @@ i { width:1px; height:1.6rem; background:#dcedfa47; margin:0 .65rem }
 #zoom { font:500 1.06rem Bahnschrift,monospace; min-width:3.45rem;letter-spacing:.035em }
 #reset { gap:.63rem; letter-spacing:.08em; font-size:.91rem }
 #camera i { margin:0 1.13rem 0 .78rem }
-#hud.asleep>* { opacity:0; pointer-events:none }
-#hud.asleep:has(:focus-visible)>* { opacity:1;pointer-events:auto }
+#detail,#print,#names { transition:opacity .36s }
+#hud.asleep>*,#hud.asleep~#detail,#hud.asleep~#print,#hud.asleep~#toast,#space.quiet #names {
+  opacity:0; pointer-events:none
+}
+#space.quiet .name { pointer-events:none }
+@media (prefers-reduced-motion:reduce) {
+  header,nav,#camera,#clock,#detail,#print,#names { transition:none }
+}
 .name { position:absolute; pointer-events:auto; min-width:0; min-height:0; white-space:nowrap; color:#fffaf1;
   text-shadow:0 0 4px #010306,0 1px 3px black,0 0 8px black; font-weight:600; line-height:1.55; letter-spacing:.07em }
 .drag .name { pointer-events:none }
@@ -102,7 +108,8 @@ p { color:#d9e1e5; line-height:1.9; font-size:.94rem }
 #entries button { justify-content:flex-start; gap:.85rem; padding:.2rem .35rem; letter-spacing:.08em }
 #entries canvas { position:static; width:2rem; height:2rem }
 #entries button:after { content:"›"; margin-left:auto; color:#acb8c2; font-size:1.3em }
-#detail { position:fixed; top:50%; transform:translateY(-50%); left:65%; width:min(28%,25rem); overflow:visible; text-shadow:0 1px 6px black }
+#detail { position:fixed; top:50%; transform:translateY(-50%); left:65%; width:min(28%,25rem); overflow:visible; text-shadow:0 1px 6px black; pointer-events:none }
+#detail button,#detail input,#detail label { pointer-events:auto }
 #detail:before { content:""; position:absolute;inset:-5rem -6vw; z-index:-1; background:radial-gradient(ellipse closest-side,#03070df7 44%,transparent 100%); pointer-events:none }
 #detailTitle { display:flex; align-items:center; justify-content:space-between; margin:.3rem 0 .8rem }
 #detail h2 { font-size:min(2rem,3.3vw); letter-spacing:.12em }
@@ -152,6 +159,7 @@ p { color:#d9e1e5; line-height:1.9; font-size:.94rem }
   #toast { bottom:14% }
 }
 @media (max-width:360px) { #dial, #full {display:none} }
+@media (max-width:380px) { #patch { display:none } }
 @media (max-height:520px) and (orientation:landscape) {
   #detail { left:58%;width:38% }
   #detail p {line-height:1.45}
@@ -224,3 +232,35 @@ html:lang(en) { font-family:"Segoe UI",system-ui,sans-serif }
   :lang(en) #detail p { line-height:1.35 }
   :lang(en) #twinTarget label { min-height:32px }
 }
+
+/* One landscape coordinate system for the canvas, touch targets and text.
+   The transform also establishes the containing block for fixed overlays. */
+body.turned {
+  position:fixed;inset:0 auto auto 0;width:100vh;height:100vw;
+  transform-origin:top left;transform:translateX(100vw) rotate(90deg);
+  --margin:4vh
+}
+.turned #space { contain-intrinsic-size:100vh 100vw }
+.turned header,.turned nav { top:clamp(10px,3.95vw,34px) }
+.turned #camera,.turned #clock { bottom:clamp(10px,4.65vw,32px) }
+.turned #dial,.turned #patch { display:block }
+.turned #full { display:flex }
+.turned .panel { top:calc(3.95vw + 4.2rem);max-height:calc(100% - 6rem);width:min(24rem,90vh);touch-action:pan-x pan-y }
+.turned input[type=range] { touch-action:none }
+.turned #catalog { width:min(33rem,92vh) }
+.turned #entries { grid-template-columns:1fr 1fr }
+.turned #detail { left:65%;width:30%;top:50%;transform:translateY(-50%) }
+.turned #detail h2 { font-size:1.5rem }
+.turned #print { top:calc(4vw + 3.6rem) }
+.turned #toast { max-width:75%;bottom:6% }
+@media(max-width:520px) {
+  .turned #detail { left:58%;width:38% }
+  .turned #detail p { line-height:1.35 }
+  .turned #readings,.turned #dragTip,.turned .eyebrow { display:none }
+  .turned #twinTarget label { min-height:32px }
+  .turned #eventInfo,.turned #atmosphere,.turned #quantum { margin-top:.3rem }
+  .turned #options label { min-height:36px }
+  .turned nav, .turned #camera,.turned #clock { gap:.15rem }
+  .turned #hud button { min-width:2.85rem; min-height:2.85rem }
+}
+

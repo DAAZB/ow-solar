@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title data-en="Outer Wilds · 3D Solar System Map">星际拓荒 · 三维太阳系星图</title>
+  <title data-en="Outer Wilds · Solar System Map">星际拓荒 · 太阳系星图</title>
   <link rel="stylesheet" href="map.css">
   <script defer src="js/sky.js"></script>
   <script defer src="js/astronomy.js"></script>
@@ -24,6 +24,7 @@
     <symbol id="contract" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
     <symbol id="gear" viewBox="0 0 24 24"><path d="m9.9 2-.6 2.3-2.4 1.4L4.6 5 2.4 8.7l1.8 1.9v2.8l-1.8 1.9L4.6 19l2.3-.7 2.4 1.4.6 2.3h4.2l.6-2.3 2.4-1.4 2.3.7 2.2-3.7-1.8-1.9v-2.8l1.8-1.9L19.4 5l-2.3.7-2.4-1.4-.6-2.3z"/><circle cx="12" cy="12" r="3.4"/></symbol>
     <symbol id="list" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.8"/><ellipse cx="12" cy="12" rx="12" ry="3.4" transform="rotate(-33 12 12)"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3.3"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -55,6 +56,7 @@
     </header>
     <nav aria-label="星图工具" data-en-label="Map tools">
       <button id="atlas" aria-label="天体索引" data-en-label="Object catalog" aria-expanded="false"><svg><use href="#list"/></svg></button>
+      <button id="blink" aria-label="眨眼 (B)" data-en-label="Blink (B)" aria-keyshortcuts="B"><svg aria-hidden="true"><use href="#eye"/></svg></button>
       <button id="sound" aria-label="开启环境音" aria-pressed="false"><svg><use href="#mute"/></svg></button>
       <button id="settings" aria-label="星图设置" data-en-label="Map settings" aria-expanded="false"><svg><use href="#gear"/></svg></button>
       <button id="full" aria-label="进入全屏"><svg><use href="#expand"/></svg></button>
@@ -119,7 +121,7 @@
     <label data-en="Ambient volume">环境音量<input type="range" min="0" max="100" id="level" value="30"></label>
     <p id="hint">拖动旋转星图，滚轮缩放。按住 Shift 拖动平移，单击天体跟随观察。</p>
     <button id="signal" class="action" data-en="Track the deep space signal">追踪深空卫星信号</button>
-    <p id="notice"><span data-en="Unofficial fan work · © 2026 DAAZB · ">非官方同人作品 · © 2026 DAAZB · </span><a href="https://github.com/DAAZB/ow-solar/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/DAAZB/ow-solar#素材来源与权利声明" target="_blank" rel="noopener" data-en="Asset sources &amp; takedown">素材来源与侵权删除</a> · <a href="https://www.mobiusdigitalgames.com/fan-content-policy.html" target="_blank" rel="noopener" data-en="Mobius fan content policy">Mobius 同人内容政策</a></p>
+    <p id="notice"><span data-en="Unofficial fan work · © 2026 DAAZB · ">非官方同人作品 · © 2026 DAAZB · </span><a href="https://github.com/DAAZB/ow-solar/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/DAAZB/ow-solar#素材来源与权利声明" target="_blank" rel="noopener" data-en="Asset sources &amp; takedown">素材来源与权利声明</a> · <a href="https://www.mobiusdigitalgames.com/fan-content-policy.html" target="_blank" rel="noopener" data-en="Mobius fan content policy">Mobius 同人内容政策</a></p>
   </aside>
   <aside id="detail" hidden>
     <div class="eyebrow" lang="en"></div>
@@ -136,7 +138,7 @@
       <output id="cloudValue" for="cloudRange">0%</output>
       <input type="range" id="cloudRange" min="0" max="100" step="1" value="0" aria-valuetext="0%">
     </div>
-    <div id="quantum" hidden><button class="action" id="photo">拍照</button><button class="action" id="blink" data-en="Blink">眨眼</button></div>
+    <div id="quantum" hidden><button class="action" id="photo">拍照</button></div>
     <button class="action" id="approach" hidden data-en="Move closer">靠近观察</button>
     <button class="action" id="interior" hidden>查看环内</button>
     <button class="action" id="inspectScout" hidden>查看探测器</button>

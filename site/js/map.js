@@ -3,10 +3,10 @@ const $=id=>document.getElementById(id);
 const screenMap=$('scene'),ctx=screenMap.getContext('2d');
 const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:false,level:30,light:80 };
 const sim={ t:0, speed:1, paused:matchMedia('(prefers-reduced-motion: reduce)').matches, moon:3,
-  inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, fps:30, skipped:false };
-const view={ yaw:0,pitch:0,z:1,dx:0,dy:0 };
+  inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, sleeping:false, skipped:false };
+const view={ yaw:0,pitch:0,z:1,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0 };
 const goal={...view};
-let W,H,dpr,unit,tilt,vertical,base,originX,originY,scale,blend=0;
+let W,H,dpr,unit,tilt,vertical,turned,base,originX,originY,scale,blend=0;
 let bodies=[],byId={};
 const tr=(zh,en)=>options.language==='en'?en:zh;
 const bodyName=info=>tr(info[0],info[1]);
@@ -72,12 +72,20 @@ const display=(metres,diagram)=>options.realScale?metres/metresPerUnit:diagram;
 const bodySize=(id,diagram)=>display(modelMetres[id],diagram);
 const minor=new Set(['rock','lantern','probe','sunstation']);
 function resize(){
-  W=innerWidth;H=innerHeight;dpr=min(devicePixelRatio||1,2,4096/max(W,H));
+  const previousUnit=unit;
+  turned=innerWidth<innerHeight&&(innerWidth<=600||matchMedia('(pointer:coarse)').matches);
+  document.body.classList.toggle('turned',turned);
+  W=turned?innerHeight:innerWidth;H=turned?innerWidth:innerHeight;
+  document.body.style.width=turned?W+'px':'';
+  dpr=min(devicePixelRatio||1,2,4096/max(W,H));
   screenMap.width=Math.round(W*dpr);screenMap.height=Math.round(H*dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.imageSmoothingQuality='high';
   vertical=W<=H*.91;
   const long=vertical?H*.87:W,short=vertical?W:H;
   unit=min(long/1450,short/655);
+  if(previousUnit&&sim.focus)for(const key of ['dx','dy','dz']){
+    view[key]*=unit/previousUnit;goal[key]*=unit/previousUnit;
+  }
   base=clamp(short/long*(vertical?.95:.91),.423,.82);
 }
 function project(x,y,h=0){
@@ -123,7 +131,7 @@ function surfaceAngles(id,t=sim.t){
 }
 // Work in the overview's frame until clearance and orbit placement are done.
 // Canvas Y points down, whereas the model matrices use Y up.
-let focusRotation=null;
+let focusRotation=null,returning=null;
 function inView(p){
   if(!focusRotation)return p;
   const [x,y,depth]=scene3D.rotate(focusRotation,[p.x,-p.y,p.depth||0]);
@@ -132,6 +140,10 @@ function inView(p){
 function orientScene(){
   const orbit=sim.focus&&options.orbitFocus&&(sim.focus!=='stranger'||sim.inside);
   focusRotation=orbit&&(inspect.yaw||inspect.pitch)?scene3D.basis(inspect.yaw,inspect.pitch,0):null;
+  if(!sim.focus&&returning&&blend){
+    const k=blend/returning.start;
+    focusRotation=scene3D.basis(returning.yaw*k,returning.pitch*k,0);
+  }
   if(!focusRotation)return;
   const pair=byId.twins;
   for(const b of Object.values(byId)){
@@ -238,8 +250,13 @@ function layout(){
   if(t<schedule.station){
     const a=orbitalAngle(orbits.sunstation);
     const r=display(orbits.sunstation.r,mix((radius+21)/.9,radius*.75,smooth(672,schedule.station,t)));
-    const pos=satelliteOffset(a,r);
-    const station=add('sunstation',pos,bodySize('sunstation',10),'#ffca87',options.realScale?pos.depth:0);
+    const pos=orbitPoint(r,a);
+    if(!options.realScale){
+      // Enlarge the diagram orbit without tipping its normal away from north.
+      const stretch=r/hypot(pos.x,pos.y);
+      pos.x*=stretch;pos.y*=stretch;pos.depth*=stretch;
+    }
+    const station=add('sunstation',pos,bodySize('sunstation',10),'#ffca87',pos.depth);
     station.angle=a;station.orbit=r;
     if(t>=672&&!options.realScale)station.behindSun=true;
     groups[0].members.push(station);
@@ -350,14 +367,30 @@ function layout(){
     }
   }
 }
-let tracked;
+// In the overview rays are parallel. In close-up, a point one focal length
+// in front of the target is at the eye. Positive depth faces the viewer.
+let tracked,originDepth=0;
+const lens={cx:0,cy:0,invF:0,depthRate:0};
+function screenPoint(p){
+  const depth=originDepth+p.depth*scale,w=1-lens.invF*depth;
+  const k=1/max(.08,w);
+  return {sx:lens.cx+(originX-lens.cx+p.x*scale)*k,sy:lens.cy+(originY-lens.cy+p.y*scale)*k,
+    sr:(p.r||0)*scale*k,visible:w>.08,w};
+}
 function positionCamera(){
   const follow=byId[sim.focus];
+  const anchor=follow||(!sim.focus&&blend&&tracked&&byId[tracked.id]);
+  // Store the translation before the inspection rotation. Changing the
+  // rotation then moves the sky and the system around the very same pivot.
+  if(anchor&&tracked?.id===anchor.id){
+    const a=tracked.original||tracked,b=anchor.original||anchor;
+    const k=unit*(view.z-(follow?0:1));
+    view.dx+=(a.x-b.x)*k;view.dy+=(a.y-b.y)*k;view.dz+=(a.depth-b.depth)*k;
+  }
   if(follow) {
-    if(tracked?.id===follow.id){
-      view.dx+=(tracked.x-follow.x)*unit*view.z;
-      view.dy+=(tracked.y-follow.y)*unit*view.z;
-    }
+    // The anomaly is an alignment on the map. Keep the Sun visible around
+    // its enlarged diagram silhouette until the user chooses to approach.
+    goal.perspective=follow.cloaked?0:1;
     goal.z=clamp(min(W,H)*.221/(unit*(follow.extent||follow.r)),1.25,follow.id==='deep'?10000:360);
     if(sim.focus==='deep')goal.z*=1.22;
     if(sim.inside)goal.z*=1.13;
@@ -368,88 +401,91 @@ function positionCamera(){
     if(follow.cloaked)goal.z=clamp(min(W,H)*.225/(unit*byId.sun.r),1.25,14);
     if(vertical)goal.z*=.92;
     goal.z*=inspect.zoom;
-    goal.dx=(vertical?0:W*(H<=520?-.2:-.115))-follow.x*goal.z*unit;
-    goal.dy=(vertical?-H*(H<=650?.2:.16):0)-follow.y*goal.z*unit;
+    const pivot=follow.original||follow;
+    goal.dx=-pivot.x*goal.z*unit;goal.dy=-pivot.y*goal.z*unit;goal.dz=-pivot.depth*goal.z*unit;
+    goal.shiftX=vertical||sim.quiet?0:W*(H<=520?-.2:-.115);
+    goal.shiftY=!vertical||sim.quiet?0:-H*(H<=650?.2:.16);
   }
-  tracked=follow;
+  tracked=anchor||undefined;
   scale=unit*view.z;
-  originX=W*.5+view.dx;originY=H*.5+view.dy;
+  lens.cx=W*.5+view.shiftX;lens.cy=H*.5+view.shiftY;
+  // 90 degrees along the long edge. Keep enough eye relief on square screens.
+  lens.focal=max(.5*max(W,H),.68*min(W,H));
+  lens.invF=view.perspective/lens.focal;
+  lens.depthRate=.16*(lens.invF+1/(2200*scale));
+  const offset=inView({x:view.dx,y:view.dy,depth:view.dz});
+  originX=lens.cx+offset.x;originY=lens.cy+offset.y;originDepth=offset.depth;
   for(const p of Object.values(byId)){
-    p.sx=originX+p.x*scale;p.sy=originY+p.y*scale;p.sr=p.r*scale;
+    Object.assign(p,screenPoint(p));
+    if(p.station)Object.assign(p.station,screenPoint({...p.station,r:p.r}));
   }
 }
 function path(c,x,y,rx,ry,color,width,dash=[]){
   c.beginPath();c.ellipse(x,y,rx,ry,0,0,TAU);
   c.lineWidth=width;c.setLineDash(dash);c.strokeStyle=color;c.stroke();c.setLineDash([]);
 }
-// Project a circle's two axes with the same transform as the orbiting body.
-// Restore before stroking so that the orbit keeps a constant line weight.
-function orbitPath(c,x,y,r,color,width,dash=[],axes=[orbitPoint(1,0),orbitPoint(1,Math.PI/2)]){
-  const [u,v]=axes.map(inView);
-  c.save();c.translate(x,y);c.transform(u.x,u.y,v.x,v.y,0,0);
-  c.beginPath();c.arc(0,0,r,0,TAU);c.restore();
-  c.lineWidth=width;c.setLineDash(dash);c.strokeStyle=color;c.stroke();c.setLineDash([]);
-}
-function drawTracks(c){
+// Project each orbit with its actual altitude. Start at the current body so
+// even a highly magnified tangent (e.g. the polar satellite) meets its centre.
+function drawTracks(){
   if(!options.orbits)return;
-  const size=clamp(sqrt(scale),.75,1.6)/scale;
-  c.save();c.globalAlpha=1-blend*.61;
+  const size=clamp(sqrt(scale),.75,1.6),opacity=1-blend*.48;
+  const ecliptic=[orbitPoint(1,0),orbitPoint(1,Math.PI/2)].map(inView);
+  const moonAxes=[satelliteOffset(0,1),satelliteOffset(Math.PI/2,1)].map(inView);
+  function curve(center,r,axes,phase,color,width,alpha,dash=0,primary=false){
+    const [u,v]=axes,steps=clamp(Math.ceil(4*sqrt(r*scale*hypot(u.x,u.y,u.depth))),96,4096);
+    let last=null,distance=0;
+    for(let j=0;j<=steps;j++){
+      const angle=j*TAU/steps,a=phase+angle,s=r*cos(a),t=r*sin(a);
+      let x=center.x+u.x*s+v.x*t,y=center.y+u.y*s+v.y*t,z=center.depth+u.depth*s+v.depth*t;
+      if(center.id==='comet'){
+        const p=inView(cometPoint(a)),k=Math.exp((cos(angle)-1)*12);
+        x=p.x+(center.x-center.onOrbit.x)*k;
+        y=p.y+(center.y-center.onOrbit.y)*k;
+        z=p.depth+(center.depth-center.onOrbit.depth)*k;
+      }
+      const d=originDepth+z*scale,w=1-lens.invF*d;
+      if(w<=.08){last=null;distance=0;continue}
+      const p={x:lens.cx+(originX-lens.cx+x*scale)/w,y:lens.cy+(originY-lens.cy+y*scale)/w,z:d/w};
+      if(last){
+        const len=hypot(p.x-last.x,p.y-last.y);
+        if(len>.001&&max(last.x,p.x)>-3&&min(last.x,p.x)<W+3&&max(last.y,p.y)>-3&&min(last.y,p.y)<H+3){
+          const gradient=primary?mix(.23,alpha,(1+cos(angle))/2):alpha;
+          const wake=primary?.34*(1-blend)*clamp(1-angle/.62):0;
+          scene3D.track(last,p,color,width*size,min(1,opacity*gradient+wake),dash*size,distance,len);
+        }
+        distance+=len;
+      }
+      last=p;
+    }
+  }
+  const sun=byId.sun;
   for(const [id,,,color] of primary){
-    const r=byId[id].track;
     const b=byId[id],hot=groupId(sim.hover)===id||groupId(sim.focus)===id;
-    const grad=c.createLinearGradient(-b.x,-b.y,b.x,b.y);
-    grad.addColorStop(0,color+'3b');grad.addColorStop(1,color+(hot?'df':'a1'));
-    orbitPath(c,0,0,r,grad,size*(hot?1.5:1.07));
-    // A short, tapered wake follows the body.
-    for(let j=0;j<24;j++){
-      const a=b.angle+j*.026;
-      const p=inView(orbitPoint(r,a)),q=inView(orbitPoint(r,a+.027));
-      c.beginPath(); c.moveTo(p.x,p.y);c.lineTo(q.x,q.y);c.strokeStyle=color;
-      c.globalAlpha=.57*(1-j/24)*(1-blend);c.lineWidth=size*1.35;c.stroke();
-    }
-    c.globalAlpha=1-blend*.61;
+    curve(sun,b.track,ecliptic,b.angle,color,hot?1.5:1.07,hot?.87:.63,0,true);
   }
-  const moonAxes=[satelliteOffset(0,1),satelliteOffset(Math.PI/2,1)];
-  for(const [id,parent] of moons) {
-    const b=byId[parent],r=byId[id].orbit;
-    orbitPath(c,b.x,b.y,r,b.color+'82',size*.88,[2.4*size,3.6*size],moonAxes);
+  for(const [id,parent] of moons){
+    const b=byId[id],host=byId[parent];
+    curve(host,b.orbit,moonAxes,b.angle,host.color,.88,.51,6);
   }
-  // Use the projected radius and its quadrature instead of a polyline.
-  // This also keeps the path round when seen from the orbit normal.
   const deep=byId.deep;
-  if(deep.sr<80){
-    const hot=sim.hover==='deep'||sim.focus==='deep';
-    orbitPath(c,0,0,1,deep.color+(hot?'c2':'6b'),size*(hot?1.45:1),[2.5*size,5*size],deepAxes.map(deepPoint));
-  }
+  curve(sun,1,deepAxes.map(p=>inView(deepPoint(p))),deepAngle(sim.t)-deepStart,deep.color,
+    sim.focus==='deep'?1.45:1,sim.hover==='deep'||sim.focus==='deep'?.76:.42,7.5);
   if(options.realScale){
-    const camera=satellites.camera,p=byId.timber,r=camera.r/metresPerUnit;
-    const offset=inView(orbitPoint(r,orbitalAngle(camera)));
-    orbitPath(c,p.x,p.y,r,'#95e2ff73',size*.7);
-    circle(c,p.x+offset.x,p.y+offset.y,1.32*size,'#ddfff9');
-  }
-  if(options.realScale&&byId.quantum){
-    const q=byId.quantum,r=q.orbit,host=sim.moon===0?byId.twins.ember:byId[primary[sim.moon][0]];
-    orbitPath(c,host.x,host.y,r,'#c7b8fe80',size*.7,[2*size,4*size]);
-  }
-  if(options.realScale&&byId.sunstation){
-    const r=byId.sunstation.orbit;
-    orbitPath(c,0,0,r,'#ffca8780',size*.85);
-  }
-  if(byId.comet){
-    c.beginPath();
-    for(let j=0;j<=240;j++){
-      const b=byId.comet,e=j*TAU/240,p=inView(cometPoint(e));
-      // Blend the short projected detour into the line on either side of the nucleus.
-      const weight=Math.exp((cos(e-b.eccentricAnomaly)-1)*12);
-      c.lineTo(p.x+(b.x-b.onOrbit.x)*weight,p.y+(b.y-b.onOrbit.y)*weight);
+    const camera=satellites.camera,p=byId.timber,r=camera.r/metresPerUnit,a=orbitalAngle(camera);
+    curve(p,r,ecliptic,a,'#95e2ff',.7,.45);
+    const o=inView(orbitPoint(r,a)),q=screenPoint({x:p.x+o.x,y:p.y+o.y,depth:p.depth+o.depth});
+    if(q.visible){
+      const z=(originDepth+(p.depth+o.depth)*scale)/q.w;
+      scene3D.track({x:q.sx-size,y:q.sy,z},{x:q.sx+size,y:q.sy,z},'#ddfff9',2*size,1,0,0,2*size);
     }
-    c.closePath();c.lineWidth=size*.95;c.strokeStyle='#76cef27a';c.stroke();
+    const qmoon=byId.quantum,station=byId.sunstation;
+    if(qmoon)curve(sim.moon===0?byId.ember:byId[primary[sim.moon][0]],qmoon.orbit,ecliptic,qmoon.angle,'#c7b8fe',.7,.5,6);
+    if(station)curve(sun,station.orbit,ecliptic,station.angle,station.color,.85,.5);
   }
-  c.restore();
+  const comet=byId.comet;
+  if(comet)curve(comet,display(interloper.a,371),ecliptic,comet.eccentricAnomaly,'#76cef2',.95,.48);
+  scene3D.flushTracks();
 }
-
-
-// The orbit plane, halos and particles sit behind the depth-tested meshes.
 const random=rng(6911);
 const debris=Array.from({length:145},()=>[random(),random(),random(),random()]);
 function drawSand(b,half,light,dim){
@@ -458,7 +494,7 @@ function drawSand(b,half,light,dim){
   const flow=smooth(schedule.sandStart,schedule.sandStart+10,t)*smooth(0,10,schedule.sandEnd-t);
   const width=flow*satellites.twins.r*b.ash.r/(modelMetres.ash*half);
   const [yaw,pitch,roll]=twinFrame(t);
-  scene3D.draw('stream',b.sx,b.sy,half*scale,yaw,pitch,roll,light,dim,0,0,width);
+  scene3D.draw('stream',originX+b.x*scale,originY+b.y*scale,half*scale,yaw,pitch,roll,light,dim,0,0,width,originDepth+b.depth*scale);
 }
 function sun(c,r){
   halo(c,0,0,r*2.9,'#d94a05',.29);
@@ -492,26 +528,26 @@ function tail(c,b){
   halo(c,0,0,b.r*2.47,b.color,.24*abs(facing));
 }
 function drawBody(c,b){
-  const {id,r,x,y,color}=b;
-  c.save();c.translate(x,y);
-  if(groupId(sim.hover)===id && !sim.focus){
+  const {id,r}=b;
+  c.save();
+  if(!sim.quiet&&groupId(sim.hover)===id&&groupId(sim.focus)!==id){
     const target=byId[sim.hover];
-    const d=(target.extent||target.r)+9/scale;
-    c.lineWidth=1.65/scale;c.strokeStyle='#ffba73';
+    const d=(target.extent||target.r)*scale/target.w+9;
+    c.lineWidth=1.65;c.strokeStyle='#ffba73';
     for(let i=0;i<4;i++){
       const a=TAU*(i+.5)/4;
-      c.beginPath();c.arc(target.x-x,target.y-y,d,a-.24,a+.24);c.stroke();
+      c.beginPath();c.arc(target.sx,target.sy,d,a-.24,a+.24);c.stroke();
     }
   }
+  c.translate(b.sx,b.sy);c.scale(scale/b.w,scale/b.w);
   if(id==='sun')sun(c,r);
   if(id==='comet')tail(c,b);
   if(id==='white')halo(c,0,0,2.6*r,'#a6d7ff',.44);
   if(id==='lantern')halo(c,0,0,2.4*r,'#ff4d1f',.58);
-  if(id==='quantum'&&sim.photo)path(c,0,0,r+3,r+3,'#ffb567',1.45/scale,[6/scale,4/scale]);
+  if(!sim.quiet&&id==='quantum'&&sim.photo)path(c,0,0,r+3,r+3,'#ffb567',1.45/scale,[6/scale,4/scale]);
   c.restore();
 }
-// The system uses parallel projection, so a unit sphere projects to its
-// diagram radius at every depth. Only free rotation changes a local pose.
+// Mesh centres go to the vertex shader before the perspective divide.
 function drawModel(b,dim){
   if(b.cloaked)return;
   const selected=b.id===groupId(sim.focus);
@@ -524,12 +560,12 @@ function drawModel(b,dim){
     const angles=deepAngles();
     if(local){angles[0]+=inspect.yaw;angles[1]+=inspect.pitch}
     b.frame=scene3D.cameraBasis(...angles);
-    if(b.sr>=1)scene3D.draw('deep',b.sx,b.sy,b.sr,...angles,direction,dim);
+    if(b.sr>=1)scene3D.draw('deep',originX+b.x*scale,originY+b.y*scale,b.r*scale,...angles,direction,dim,0,0,1,originDepth+b.depth*scale);
     return;
   }
   if(selected&&sim.inspectScout){
-    scene3D.draw('scout',b.sx,b.sy,b.sr*1.1,view.yaw+Math.PI-.62+(local?inspect.yaw:0),
-      (tilt-base)*1.33+.5+(local?inspect.pitch:0),.35,[.47,.62,.63],1);
+    scene3D.draw('scout',originX+b.x*scale,originY+b.y*scale,b.r*scale*1.1,view.yaw+Math.PI-.62+(local?inspect.yaw:0),
+      (tilt-base)*1.33+.5+(local?inspect.pitch:0),.35,[.47,.62,.63],1,0,0,1,originDepth+b.depth*scale);
     return;
   }
   const part=(id,p,r)=>{
@@ -538,7 +574,7 @@ function drawModel(b,dim){
     let y,x,z;
     if(id==='comet'){
       [y,x,z]=b.angles;
-      if(turn)p={x:p.x+b.offsetX,y:p.y+b.offsetY};
+      if(turn)p={...p,x:p.x+b.offsetX,y:p.y+b.offsetY};
     }else if(id==='probe'||id==='sunstation'){
       [y,x,z]=id==='probe'?launchAngles():stationAngles(pose);
       y+=yaw;x+=pitch;
@@ -553,21 +589,22 @@ function drawModel(b,dim){
     const sx=originX+p.x*scale,sy=originY+p.y*scale,sr=r*scale;
     scene3D.draw(id==='stranger'&&sim.interior?'interior':id,sx,sy,sr,y,x,z,
       id==='stranger'?[.38,.63,.674]:direction,dim,b.melt||0,selected&&id==='giant'?sim.transparency:0,
-      1,(p.depth-b.depth)*scale);
-    if(options.poles&&selected&&(sim.focus===id||sim.focus==='twins')){
-      recordAxis(id,sx,sy,sr,scene3D.cameraBasis(y,x,z));
+      1,originDepth+p.depth*scale);
+    if(options.poles&&!sim.quiet&&!scene3D.picking&&selected&&(sim.focus===id||sim.focus==='twins')){
+      const projected=screenPoint({...p,r});
+      recordAxis(id,projected.sx,projected.sy,projected.sr,scene3D.cameraBasis(y,x,z));
     }
   };
   if(b.id==='twins'){
     const [front,back]=twinOrder(b);
     const half=hypot(front.x-b.x,front.y-b.y,front.depth-b.depth);
     const pinned=options.focusFront&&sim.focus===front.id;
-    scene3D.beginTwins(b.sx,b.sy,half*scale);
+    scene3D.beginTwins(b.sx,b.sy,half*scale/(b.w||1));
     drawSand(b,half,direction,dim);
     part(back.id,back,back.r);
     if(!pinned)part(front.id,front,front.r);
     scene3D.endTwins();
-    if(pinned)part(front.id,front,front.r);
+    if(pinned){scene3D.pin();part(front.id,front,front.r)}
   }else if(b.id==='white'){
     part('hole',b,b.r);
     part('white',b.station,b.r);
@@ -581,14 +618,17 @@ function lava(c){
     const x=mix(a.x,b.x,t)+sin(t*Math.PI)*(i*12-16);
     const y=mix(a.y,b.y,t)-sin(t*Math.PI)*24;
     if(hypot(x-b.x,y-b.y)<b.r*.95)continue;
-    halo(c,x,y,7,'#ff4915',.82);circle(c,x,y,1.4,'#ffbd55');
+    const p=screenPoint({x,y,depth:mix(a.depth,b.depth,t)});
+    if(!p.visible)continue;
+    const k=scale/p.w*(options.realScale?.12:1);
+    halo(c,p.sx,p.sy,7*k,'#ff4915',.82);circle(c,p.sx,p.sy,1.4*k,'#ffbd55');
   }
 }
 function explosion(c){
   if(sim.t<schedule.nova)return;
   const radius=waveRadius(sim.t);
-  const d=display(radius,radius*.031)*scale;
-  const x=originX,y=originY;
+  const d=display(radius,radius*.031)*scale/max(.08,byId.sun.w);
+  const {sx:x,sy:y}=byId.sun;
   c.save();
   halo(c,x,y,d*1.52+20,'#68aaff',.55);
   const light=c.createRadialGradient(x,y,0,x,y,d);
@@ -622,21 +662,21 @@ function drawNames(c){
   const m=clamp(unit,.6,1.8);
   const gap=vertical?7:13*m;
   const order=['stranger','giant','dark','brittle','timber','twins','sun','quantum','comet','white','deep','rock','lantern','probe','sunstation'];
-  if(blend<.44 && sim.t<schedule.nova)for(const id of order){
+  if(!sim.quiet&&blend<.44 && sim.t<schedule.nova)for(const id of order){
     const b=byId[id],hovered=groupId(sim.hover)===id;
-    if(!b || (!options.labels&&!hovered) || (minor.has(id)&&!hovered&&view.z<1.45))continue;
+    if(!b?.visible || (!options.labels&&!hovered) || (minor.has(id)&&!hovered&&view.z<1.45))continue;
     if(b.sx<0||b.sx>W||b.sy<0||b.sy>H)continue;
     const el=names.get(id);
     const font=minor.has(id)?size*.83:size;
     const w=font*el.widthEm,h=font*1.55;
-    const R=b.r*scale*(id==='white'?1.25+1.38*clamp(sim.t/700):1);
+    const R=b.sr*(id==='white'?1.25+1.38*clamp(sim.t/700):1);
     const [u,v]=labelDirs[id]||[1,-1];
     let best;
     for(const [a,d] of [[u,v],[u,-v],[-u,v],[-u,-v],[u,0],[-u,0]]){
       let x=b.sx,y=b.sy;
       if(id==='twins'){
         const member=(b.ash.x-b.x)*a+(b.ash.y-b.y)*d>0?b.ash:b.ember;
-        x=originX+member.x*scale;y=originY+member.y*scale;
+        x=member.sx;y=member.sy;
       }
       const sx=x+a*(R+gap*.45)*(d?.73:1),sy=y+d*(R+gap*.45)*.685;
       const mx=sx+a*gap*1.22,my=sy+d*gap*1.22;
@@ -647,8 +687,8 @@ function drawNames(c){
       if((top<H*.12||top+h>H*.88)&&(left<W*.2||left+w>W*.8))score+=4;
       for(const box of used)if(left<box.x+box.w+gap&&left+w+gap>box.x&&top<box.y+box.h+5&&top+h+5>box.y)score+=15;
       for(const o of bodies){
-        if(o===b)continue;
-        if(hypot(clamp(o.sx,left-gap*2,left+w+gap*2)-o.sx,clamp(o.sy,top-3,top+h+3)-o.sy)<(o.extent||o.r)*scale+4)score+=12;
+        if(o===b||!o.visible)continue;
+        if(hypot(clamp(o.sx,left-gap*2,left+w+gap*2)-o.sx,clamp(o.sy,top-3,top+h+3)-o.sy)<(o.extent||o.r)*scale/o.w+4)score+=12;
       }
       if(!best||best.score>score)best={sx,sy,mx,my,ex,left,top,score};
       if(!score)break;
@@ -672,67 +712,80 @@ function twinOrder(pair){
   const ashOnTop=options.focusFront&&twinInfo[sim.focus]?sim.focus==='ash':pair.ashNear;
   return ashOnTop?[pair.ash,pair.ember]:[pair.ember,pair.ash];
 }
-function hit(x,y){
-  if(sim.focus&&groupId(sim.focus)!=='twins')return null;
-  let near=null,distance=Infinity;
-  for(const p of bodies){
-    if(sim.focus&&p.id!=='twins')continue;
-    if(p.id==='twins'){
-      // When the silhouettes overlap, pick the visible surface first.
-      const [front,back]=twinOrder(p);
-      if(hypot(front.sx-x,front.sy-y)<=front.sr)return front.id;
-      if(hypot(back.sx-x,back.sy-y)<=back.sr)return back.id;
-      for(const a of [front,back,p]){
-        const d=hypot(a.sx-x,a.sy-y);
-        const r=a===p?min(p.sr*.55,18):a.sr;
-        if(d<max(r+4,10)&&d/max(1,r)<distance){
-          near=a.id;distance=d/max(1,r);
-        }
-      }
-      continue;
-    }
-    let d=hypot(p.sx-x,p.sy-y);
-    if(p.station)d=min(d,hypot(originX+p.station.x*scale-x,originY+p.station.y*scale-y));
-    const radius=p.sr*(p.id==='white'?1.82+1.05*clamp(sim.t/670):p.id==='probe'?1.36:1);
-    if(d<max(radius+6,13)&&d/max(1,radius)<distance){
-      near=p.id; distance=d/max(1,radius);
-      if(p.id==='stranger')return near;
+function hit(x,y,precise=false){
+  const s=byId.stranger,sun=byId.sun;
+  if(s?.cloaked&&s.visible&&sun.visible&&hypot(x-s.sx,y-s.sy)<=s.sr&&hypot(x-sun.sx,y-sun.sy)<=sun.sr)return 'stranger';
+  const ordered=sceneObjects();
+  const exact=precise&&sim.focus&&scene3D.accelerated;
+  if(exact){
+    const picked=scene3D.pickAt(x,y,()=>drawMeshes(ordered));
+    if(picked)return picked;
+  }
+  let near=null,distance=Infinity,front=null,depth=-Infinity;
+  function test(b,id,r=b.sr){
+    if(!b.visible||(exact&&r>13))return;
+    const d=hypot(b.sx-x,b.sy-y);
+    const pinned=options.focusFront&&(id===sim.focus||groupId(id)===sim.focus);
+    const z=pinned?Infinity:b.depth;
+    if(d<=r&&z>depth){front=id;depth=z}
+    const cost=d/max(1,r);
+    if(d<max(r+5,12)&&cost<distance){near=id;distance=cost}
+  }
+  for(const b of ordered){
+    if(b.cloaked)continue;
+    if(b.id==='twins'){
+      for(const a of twinOrder(b))test(a,a.id);
+      if(!front)test(b,b.id,min(b.sr*.55,18));
+    }else{
+      if(b.station)test(b.station,b.id);
+      test(b,b.id,b.sr*(b.id==='white'?.7:b.id==='probe'?1.36:1));
     }
   }
-  return near;
+  return front||near;
+}
+function sceneObjects(){
+  const depth=b=>b.behindSun?-95:b.depth;
+  const ordered=sim.inspectScout?[byId.probe]:sim.inside?[byId.stranger]:[...bodies].sort((a,b)=>depth(a)-depth(b));
+  const focus=groupId(sim.focus);
+  if(options.focusFront&&focus&&!byId[focus]?.cloaked)ordered.push(...ordered.splice(ordered.indexOf(byId[focus]),1));
+  return ordered.filter(b=>{
+    const bound=(b.id==='probe'&&sim.t<45?2800:b.r*(b.id==='white'?7:4))*scale;
+    if(!b.visible)return scene3D.accelerated&&b.w+bound*lens.invF>.08;
+    const margin=bound/b.w;
+    return b.sx+margin>=0&&b.sy+margin>=0&&b.sx-margin<=W&&b.sy-margin<=H;
+  });
+}
+function drawMeshes(ordered){
+  scene3D.begin(ctx,W,H,dpr,sim.t,focusRotation,lens);
+  for(const b of ordered){
+    if(options.focusFront&&b.id===sim.focus)scene3D.pin();
+    drawModel(b,b.brightness??1);
+  }
 }
 function draw(t){
   const c=ctx;
   c.clearRect(0,0,W,H);
   const skyBasis=scene3D.basis(-view.yaw,Math.asin(tilt),vertical?-Math.PI/2:0);
-  sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis));
+  sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis),lens.cx,lens.cy,mix(.42*max(W,H),lens.focal,blend));
   sky.twinkle(c,t,options.light/100);
-  c.save();c.translate(originX,originY);c.scale(scale,scale);
-  if(!sim.inside&&!sim.inspectScout){
-    drawTracks(c);
-    lava(c);
-  }
-  const depth=b=>b.behindSun?-95:b.depth;
-  const ordered=sim.inspectScout?[byId.probe]:sim.inside?[byId.stranger]:[...bodies].sort((a,b)=>depth(a)-depth(b));
-  const focus=groupId(sim.focus);
-  if(options.focusFront&&focus&&!byId[focus].cloaked)ordered.push(...ordered.splice(ordered.indexOf(byId[focus]),1));
+  const ordered=sceneObjects(),focus=groupId(sim.focus);
+  c.save();
+  if(!sim.inside&&!sim.inspectScout)lava(c);
   for(const b of ordered){
-    const margin=(b.id==='probe'&&t<45?2800:max(260,b.r*4))*scale;
-    if(b.sx+margin<0||b.sy+margin<0||b.sx-margin>W||b.sy-margin>H)continue;
     const keep=focus===b.id || (sim.focus==='stranger'&&b.id==='sun') ||
       (sim.focus==='giant'&&b.id==='probe'&&t<10);
     const adjacent=sim.focus==='probe'&&b.id==='giant'&&t<10;
-    c.globalAlpha=keep?1:1-blend*(adjacent?.38:.78);
-    if(!sim.inspectScout)drawBody(c,b);
+    c.globalAlpha=keep?1:1-blend*(adjacent?.38:.56);
+    if(!sim.inspectScout&&b.visible)drawBody(c,b);
     b.brightness=c.globalAlpha;
   }
   c.restore();
   focusAxes.length=0;
-  scene3D.begin(c,W,H,dpr,t,focusRotation);
-  for(const b of ordered)if(b.brightness)drawModel(b,b.brightness);
+  drawMeshes(ordered);
+  if(!sim.inside&&!sim.inspectScout)drawTracks();
   scene3D.end();
   if(!sim.inside&&!sim.inspectScout){
-    c.save();c.translate(originX,originY);c.scale(scale,scale);
+    c.save();
     c.globalAlpha=byId.probe.brightness||0;
     if(t<45)launchLight(c,byId.probe);
     c.globalAlpha=byId.brittle.brightness||0;impacts(c);
@@ -741,10 +794,10 @@ function draw(t){
     if(byId.deep.frame)navigationLight(c,byId.deep);
   }
   drawAxes(c);
-  if(sim.followTower)markTower(c);
+  if(!sim.quiet&&sim.followTower)markTower(c);
   const s=byId.stranger;
-  if(s?.cloaked){
-    c.save();c.beginPath();c.arc(originX,originY,byId.sun.sr,0,TAU);c.clip();
+  if(s?.cloaked&&s.visible&&byId.sun.visible){
+    c.save();c.beginPath();c.arc(byId.sun.sx,byId.sun.sy,byId.sun.sr,0,TAU);c.clip();
     circle(c,s.sx,s.sy,s.sr,'#010305');c.restore();
   }
   if(sim.inside&&sim.t>=schedule.sails&&sim.t<schedule.sails+2){

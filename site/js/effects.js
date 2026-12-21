@@ -1,9 +1,9 @@
 'use strict';
-// +Z is the direction of the Sun Station's two spires. Point it along
-// the actual projected radius, which differs from the elliptical orbit phase.
+// Both station meshes have the large chamber on +Y, both spires on +Z.
+// Undo the map's foreshortening to recover the sunward yaw in the ecliptic.
 function stationAngles(b){
-  const angle=options.realScale?Math.atan2(hypot(b.x,b.y),-b.depth):Math.PI/2;
-  return [angle,0,Math.atan2(b.y,-b.x)];
+  const phase=Math.atan2(vertical?-b.x:b.y,tilt*(vertical?b.y:b.x));
+  return [-Math.PI/2-phase,Math.asin(tilt),vertical?-Math.PI/2:0];
 }
 function launchAngles(){
   const [u,v,h]=cycle.vector;
@@ -14,7 +14,8 @@ function launchAngles(){
     .13*sin(age*.037),Math.PI-Math.atan2(d.y,d.x)+age*.008];
 }
 function localPoint(b,m,x,y,z){
-  return {x:b.x+b.r*(m[0]*x+m[3]*y+m[6]*z),y:b.y-b.r*(m[1]*x+m[4]*y+m[7]*z)};
+  return {x:b.x+b.r*(m[0]*x+m[3]*y+m[6]*z),y:b.y-b.r*(m[1]*x+m[4]*y+m[7]*z),
+    depth:b.depth+b.r*(m[2]*x+m[5]*y+m[8]*z)};
 }
 // Synchronous polar orbit. +Z looks inward, +Y follows the tangent. Extract
 // the renderer's yaw, pitch and roll before the optional focus rotation.
@@ -25,7 +26,9 @@ function deepAngles(){
 }
 function navigationLight(c,b){
   const m=b.frame,r=b.sr/modelMetres.deep;
-  const lamp=localPoint({x:b.sx,y:b.sy,r},m,...deepBeacon);
+  const point=screenPoint(localPoint({...b,r:b.r/modelMetres.deep},m,...deepBeacon));
+  if(!point.visible)return;
+  const lamp={x:point.sx,y:point.sy};
   const pulse=pow(.5+.5*cos(TAU*sim.t),8);
   // Keep the locator visible at subpixel sizes, but don't shine the
   // close-up halo through the housing when looking up from the array.
@@ -49,7 +52,7 @@ function launchState(b){
   const fall=clamp((t-.65)/7);
   const f=fall*fall;
   const tracking={x:mix(socket.x,g.x,f)+sin(Math.PI*fall)*b.r,
-    y:mix(socket.y,g.y,f)+sin(Math.PI*fall)*b.r*.37};
+    y:mix(socket.y,g.y,f)+sin(Math.PI*fall)*b.r*.37,depth:mix(socket.depth,g.depth,f)};
   const separation=hypot(tracking.x-g.x,tracking.y-g.y)/g.r;
   const impact=fall>0?1-smooth(0,.16,abs(separation-.985)):0;
   const [u,v,h]=cycle.vector;
@@ -64,7 +67,8 @@ function launchState(b){
   const free=smooth(0,1.5,age);
   const px=mix(b.x,center.x+offset.x,free);
   const py=mix(b.y,center.y+offset.y,free);
-  const scout={x:px+dx*(b.r+travel),y:py+dy*(b.r+travel)};
+  const scout={x:px+dx*(b.r+travel),y:py+dy*(b.r+travel),
+    depth:mix(b.depth,center.depth+offset.depth,free)+(selected?-bore[2]:d.depth)*(b.r+travel)};
   return {basis,scout,tracking,dx,dy,age,fall,separation,impact};
 }
 function drawLaunchMeshes(b,dim){
@@ -72,40 +76,41 @@ function drawLaunchMeshes(b,dim){
   const s=launchState(b),r=b.r*scale,t=sim.t;
   if(s.separation>.85&&s.fall<1){
     const p=s.tracking,f=smooth(.85,1.08,s.separation);
-    scene3D.draw('tracker',originX+p.x*scale,originY+p.y*scale,r*(22/modelMetres.probe)*f,t*1.15,t*.51,t*.22,[.38,.63,.67],dim);
+    scene3D.draw('tracker',originX+p.x*scale,originY+p.y*scale,r*(22/modelMetres.probe)*f,t*1.15,t*.51,t*.22,[.38,.63,.67],dim,0,0,1,originDepth+p.depth*scale);
   }
   if(t>=.36){
     const p=s.scout;
     const dir=focusRotation?project(...cycle.vector):s;
     const x=dir.dx??dir.x,y=dir.dy??dir.y;
     scene3D.draw('scout',originX+p.x*scale,originY+p.y*scale,r*(modelMetres.scout/modelMetres.probe)*(1-smooth(19,45,t)),
-      Math.acos(clamp(hypot(x,y))),0,-Math.atan2(y,x),[.44,.78,.46],dim);
+      Math.acos(clamp(hypot(x,y))),0,-Math.atan2(y,x),[.44,.78,.46],dim,0,0,1,originDepth+p.depth*scale);
   }
 }
 function launchLight(c,b){
   if(sim.t>45)return;
-  const {scout,dx,dy,age,impact,tracking,basis}=launchState(b);
-  const r=b.r;
+  const state=launchState(b),{dx,dy,age,impact,basis}=state;
+  const scout=screenPoint(state.scout),tracking=screenPoint(state.tracking);
+  const r=b.sr;
   c.save();c.globalCompositeOperation='lighter';
   const flash=smooth(.015,.36,sim.t)*(1-smooth(.36,1.24,sim.t))*(1-.48*smooth(30,110,b.sr));
   if(flash){
-    const muzzle=localPoint(b,basis,-.95,0,0);
-    halo(c,muzzle.x,muzzle.y,2.7*r,'#8042ff',flash*.8);
-    halo(c,muzzle.x,muzzle.y,1.8*r,'#d7c4ff',flash);
+    const muzzle=screenPoint(localPoint(b,basis,-.95,0,0));
+    halo(c,muzzle.sx,muzzle.sy,2.7*r,'#8042ff',flash*.8);
+    halo(c,muzzle.sx,muzzle.sy,1.8*r,'#d7c4ff',flash);
   }
-  if(sim.t>=.36){
-    const len=min(age*56,126)*hypot(dx,dy);
+  if(sim.t>=.36&&scout.visible){
+    const r=b.r*scale/scout.w,len=min(age*56,126)*hypot(dx,dy)*scale/scout.w;
     const glow=(1-smooth(1,24,age)*.74)*(1-smooth(24,44,age));
-    c.save();c.translate(scout.x,scout.y);c.rotate(Math.atan2(dy,dx));
+    c.save();c.translate(scout.sx,scout.sy);c.rotate(Math.atan2(dy,dx));
     c.globalAlpha*=glow;
     const plume=c.createLinearGradient(-max(.01,len),0,0,0);
     plume.addColorStop(0,'#7134ff00');plume.addColorStop(.68,'#8445ffa6');plume.addColorStop(1,'#d2baff');
-    const width=max(.9/scale,r*.055),radius=max(12/scale,r*.94);
+    const width=max(.9,r*.055),radius=max(12,r*.94);
     c.fillStyle=plume;c.beginPath();c.moveTo(-len,0);c.lineTo(0,-width);c.lineTo(0,width);c.fill();
     // Once the mesh is resolved, let its individual lights take over.
-    c.globalAlpha*=1-.83*smooth(45,170,b.sr);
+    c.globalAlpha*=1-.83*smooth(45,170,r);
     halo(c,0,0,radius,'#7227ff',.9);
-    halo(c,0,0,radius*.46,'#ae79ff',1);circle(c,0,0,max(1.15/scale,r*.026),'#f3eaff');
+    halo(c,0,0,radius*.46,'#ae79ff',1);circle(c,0,0,max(1.15,r*.026),'#f3eaff');
     c.restore();
   }
   if(age>0&&age<5){
@@ -114,7 +119,7 @@ function launchLight(c,b){
     for(let i=0;i<24;i++){
       const [u,v,w]=debris[i],a=u*TAU;
       const distance=spread*(.46+v*1.63)*r;
-      const x=b.x+cos(a)*distance,y=b.y+sin(a)*distance;
+      const x=b.sx+cos(a)*distance,y=b.sy+sin(a)*distance;
       const l=r*(.027+w*.086)*(1-spread*.64),k=l*.22;
       c.beginPath();c.moveTo(x,y);c.lineTo(x+cos(a)*l,y+sin(a)*l);
       c.lineTo(x+cos(a+.83)*k,y+sin(a+.83)*k);c.closePath();
@@ -122,7 +127,7 @@ function launchLight(c,b){
       if(w>.76)halo(c,x,y,r*.091,'#9862ff',.47);
     }
   }
-  if(impact)halo(c,tracking.x,tracking.y,r,'#83ffed',impact*.87);
+  if(impact&&tracking.visible)halo(c,tracking.sx,tracking.sy,r,'#83ffed',impact*.87);
   c.restore();
 }
 function crustBasis(){
@@ -143,8 +148,11 @@ function impacts(c){
     const y=mix(lamp.y,p.y,f)-rise*b.r*.64;
     if(!front&&hypot(x-b.x,y-b.y)<b.r)continue;
     const power=1-smooth(.15,1.9,age);
-    halo(c,x,y,b.r*(age>0?.51:.24),'#ff621d',power*.8);
-    if(age<.25)circle(c,x,y,b.r*.044,'#ffe2a3');
+    const point=screenPoint({x,y,depth:mix(lamp.depth,p.depth,f)});
+    if(!point.visible)continue;
+    const r=b.r*scale/point.w;
+    halo(c,point.sx,point.sy,r*(age>0?.51:.24),'#ff621d',power*.8);
+    if(age<.25)circle(c,point.sx,point.sy,r*.044,'#ffe2a3');
   }
 }
 function whiteFlash(c,b){
@@ -201,17 +209,24 @@ function drawAxes(c){
     const {x,y,r,dx,dy,depth,station}=focusAxes[i];
     const front=focusAxes[i+1];
     if(front&&hypot(x-front.x,y-front.y)<front.r*.8)continue;
-    const projection=hypot(dx,dy),span=r*projection;
+    // Project both ends with the same perspective divide as the mesh.
+    const slopeX=dx+(x-lens.cx)*depth*lens.invF,slopeY=dy+(y-lens.cy)*depth*lens.invF;
+    const projection=hypot(slopeX,slopeY),span=r*projection;
     const endOn=span<7*u;
-    const vx=endOn?1:dx/projection,vy=endOn?0:dy/projection;
+    const vx=endOn?1:slopeX/projection,vy=endOn?0:slopeY/projection;
+    const pole=sign=>{
+      const distance=sign*r/max(.08,1-sign*depth*r*lens.invF);
+      return [x+distance*slopeX,y+distance*slopeY];
+    };
     c.globalAlpha=alpha*.69;
-    line(x-dx*r,y-dy*r,x+dx*r,y+dy*r,'#e5f3fa',true);
+    line(...pole(-1),...pole(1),'#e5f3fa',true);
     for(const sign of (depth<0?[1,-1]:[-1,1])){
       const north=sign===1,near=depth*sign>=0;
       const color=station?'#e1edf2':north?'#ffb46c':'#8ad9ff';
-      const px=x+sign*dx*r,py=y+sign*dy*r;
+      const [px,py]=pole(sign);
       const ax=sign*vx,ay=sign*vy;
-      const extension=min(r+18*u,span+(pair?17:42)*u);
+      const projectedSpan=hypot(px-x,py-y);
+      const extension=min(max(r,projectedSpan)+18*u,projectedSpan+(pair?17:42)*u);
       const ex=x+ax*extension,ey=y+ay*extension;
       c.globalAlpha=alpha*(near?1:.81);
       line(px,py,ex,ey,color,!near);
@@ -249,9 +264,10 @@ function markTower(c){
   const xyz=[0,1,2].map(j=>u*poses[i+j]+v*poses[i+4+j]+w*poses[i+8+j]+poses[i+12+j]);
   const m=white?scene3D.cameraBasis(view.yaw+(options.orbitFocus?0:inspect.yaw),
     .12+(tilt-base)*1.33+(options.orbitFocus?0:inspect.pitch),0):crustBasis();
-  const p=localPoint(b,m,...xyz);
-  const r=clamp(g.bound*b.sr*hypot(poses[i],poses[i+1],poses[i+2])+7,14,112);
-  c.save();c.translate(originX+p.x*scale,originY+p.y*scale);
+  const p=screenPoint(localPoint(b,m,...xyz));
+  if(!p.visible)return;
+  const r=clamp(g.bound*b.r*scale/p.w*hypot(poses[i],poses[i+1],poses[i+2])+7,14,112);
+  c.save();c.translate(p.sx,p.sy);
   c.lineWidth=1.5;c.strokeStyle='#ffc183';
   for(let j=0;j<4;j++){
     const a=(j+.5)*TAU/4;

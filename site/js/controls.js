@@ -30,13 +30,23 @@ function toggleButton(id,panel){
     }
   };
 }
+let manualHide=false;
+function hideInterface(hidden){
+  if(sim.quiet===hidden)return;
+  sim.quiet=hidden;
+  $('hud').classList.toggle('asleep',hidden);
+  $('space').classList.toggle('quiet',hidden);
+  for(const id of ['hud','names','detail','print'])$(id).inert=hidden;
+  tip.classList.remove('show');
+  setHover(null);
+  frozenKey='';
+}
 function wake(){
-  $('hud').classList.remove('asleep');
+  if(manualHide)return;
+  hideInterface(false);
   clearTimeout(idleId);
   if(options.autoHide)idleId=setTimeout(()=>{
-    if(!popup&&!sim.focus&&!drag){
-      $('hud').classList.add('asleep');tip.classList.remove('show');
-    }
+    if(!popup&&!drag)hideInterface(true);
   },5000);
 }
 function setHover(id){
@@ -44,16 +54,16 @@ function setHover(id){
   $('space').classList.toggle('hot',!!id);
 }
 function reset(){
-  // Keep the pivot on screen while returning to the overview's coordinates.
-  if(tracked?.original){
-    view.dx+=(tracked.x-tracked.original.x)*unit*view.z;
-    view.dy+=(tracked.y-tracked.original.y)*unit*view.z;
-    tracked=undefined;
+  frozenKey='';
+  if(sim.focus&&focusRotation){
+    const wrap=a=>Math.atan2(sin(a),cos(a));
+    returning={yaw:wrap(inspect.yaw),pitch:wrap(inspect.pitch),start:blend};
   }
+  manualHide=false;
   sim.focus=null;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
   inspect.yaw=inspect.pitch=0;inspect.zoom=1;
   $('detail').hidden=true;closePopup();setHover(null);
-  Object.assign(goal,{yaw:0,pitch:0,dx:0,dy:0,z:1});wake();
+  Object.assign(goal,{yaw:0,pitch:0,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0,z:1});wake();
 }
 function stepMoon(){
   if(sim.photo)return;
@@ -95,15 +105,19 @@ function blink(){
     setTimeout(()=>$('shutter').classList.remove('shut'),150);
   },185);
 }
-function focusBody(id){
+function focusBody(id,keepView=false){
   closePopup();setHover(null);
-  if(id==='quantum'&&sim.moon===5){blink();return}
+  if(id==='quantum'&&sim.moon===5){
+    toast(tr('星图上暂时找不到量子卫星','The Quantum Moon is off the map for now.'));
+    return;
+  }
   if(id!=='stranger'&&!byId[id]){
     const name=bodyName(twinInfo[id]||bodiesInfo[id]);
     toast(tr('此刻看不到'+name+'，试着将时间往回调。',name+' is out of view. Try rewinding the loop.'));
     return;
   }
-  if(groupId(id)!=='twins'||groupId(sim.focus)!=='twins')inspect.yaw=inspect.pitch=0;
+  frozenKey='';returning=null;
+  if(!(keepView&&options.orbitFocus)&&!(groupId(id)==='twins'&&groupId(sim.focus)==='twins'))inspect.yaw=inspect.pitch=0;
   inspect.zoom=1;
   sim.focus=id;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
   if(id==='stranger'){
@@ -273,6 +287,10 @@ function zoomTo(z,x=W/2,y=H/2){
   goal.dy=(goal.dy+H*.5-y)*k+y-H*.5;
   goal.z=z;
 }
+// Invert the clockwise rotation of the entire page on a portrait phone.
+function mapPoint(x,y){
+  return turned?{x:y,y:H-x}:{x,y};
+}
 function setupEvents(){
   $('reset').onclick=reset;$('out').onclick=()=>zoomTo(goal.z/1.27);
   $('in').onclick=()=>zoomTo(goal.z*1.27);
@@ -326,9 +344,11 @@ function setupEvents(){
     b.onpointerenter=e=>{
       if(e.pointerType==='touch'||popup)return;
       const box=b.getBoundingClientRect();
+      const center=mapPoint(box.x+box.width/2,box.y+box.height/2);
+      const half=(turned?box.width:box.height)/2;
       tip.textContent=b.getAttribute('aria-label');
-      tip.style.left=clamp(box.x+box.width*.5,60,W-60)+'px';
-      tip.style.top=(box.top<H*.5?box.bottom+8:box.top-40)+'px';
+      tip.style.left=clamp(center.x,60,W-60)+'px';
+      tip.style.top=(center.y<H*.5?center.y+half+8:center.y-half-40)+'px';
       tip.classList.add('show');
     };
     b.onpointerleave=b.onpointerdown=()=>tip.classList.remove('show');
@@ -337,19 +357,23 @@ function setupEvents(){
     wake();if(!e.target.closest('.popup,#atlas,#settings,#speed,#time'))closePopup();
   },true);
   document.addEventListener('pointermove',wake);
+  document.addEventListener('pointerup',wake);
+  document.addEventListener('wheel',wake,{passive:true});
   const space=$('space');
   space.onwheel=e=>{
-    e.preventDefault();zoomTo(goal.z*Math.exp(-clamp(e.deltaY,-120,120)*.00186),e.clientX,e.clientY);
+    const {x,y}=mapPoint(e.clientX,e.clientY);
+    e.preventDefault();zoomTo(goal.z*Math.exp(-clamp(e.deltaY,-120,120)*.00186),x,y);
   };
   space.onpointerdown=e=>{
     if(e.target.closest('button')||!e.isPrimary)return;
     space.setPointerCapture(e.pointerId);
-    drag={x:e.clientX,y:e.clientY,panning:e.shiftKey||e.button!==0||goal.z>1.08,start:{...goal},angles:{...inspect},moved:false,id:hit(e.clientX,e.clientY)};
+    const {x,y}=mapPoint(e.clientX,e.clientY);
+    drag={x,y,panning:e.shiftKey||e.button!==0||goal.z>1.08,start:{...goal},angles:{...inspect},moved:false,id:hit(x,y,true)};
   };
   space.oncontextmenu=e=>e.preventDefault();
   space.onpointermove=e=>{
     if(e.target.closest('button'))return;
-    const x=e.clientX,y=e.clientY;
+    const {x,y}=mapPoint(e.clientX,e.clientY);
     pointer={x,y};
     if(!drag){setHover(hit(x,y));return}
     const dx=x-drag.x,dy=y-drag.y;
@@ -371,7 +395,7 @@ function setupEvents(){
   space.onpointerup=e=>{
     if(!drag)return;
     if(!drag.moved){
-      if(drag.id&&drag.id!==sim.focus)focusBody(drag.id);
+      if(drag.id&&drag.id!==sim.focus)focusBody(drag.id,!!sim.focus);
       else if(sim.focus&&!drag.id)reset();
     }
     drag=null;space.classList.remove('drag');
@@ -379,6 +403,12 @@ function setupEvents(){
   space.onlostpointercapture=()=>{drag=null;space.classList.remove('drag')};
   space.onpointerleave=()=>{setHover(null);pointer=null};
   document.addEventListener('keydown',e=>{
+    if(e.key.toLowerCase()==='h'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){
+      closePopup();manualHide=!sim.quiet;
+      if(manualHide)hideInterface(true);else wake();
+      return;
+    }
+    if(e.key==='Tab')manualHide=false;
     wake();
     if(e.target.matches('select'))return;
     if(e.key==='Escape'){if(popup)closePopup();else reset()}
@@ -399,7 +429,7 @@ let audio,master,soundOn=false;
 function updateSound(){
   if(!audio)return;
   master.gain.setTargetAtTime(soundOn?options.level*.00125:0,audio.currentTime,.25);
-  if(document.hidden||sim.skipped)audio.suspend();
+  if(document.hidden||sim.sleeping||sim.skipped)audio.suspend();
   else if(soundOn)audio.resume();
   else setTimeout(()=>{if(!soundOn)audio.suspend()},1100);
 }
@@ -493,8 +523,29 @@ function setOption(key,value){
   if(key==='level')updateSound();
   if(key==='autoHide')wake();
 }
+function desktop(){
+  $('full').hidden=true;
+  optionLabels();
+}
+window.wallpaperPropertyListener={
+  applyGeneralProperties(props){
+    desktop();
+    if(props.fps)sim.fps=clamp(+props.fps,1,120);
+  },
+  applyUserProperties(props){
+    desktop();
+    for(const key in options){
+      const p=props[key.toLowerCase()];
+      if(p)setOption(key,p.value);
+    }
+    if(props.speed)setSpeed(+props.speed.value||1);
+    if(props.sound)setSound(props.sound.value);
+    if(props.still){sim.paused=props.still.value;pauseState()}
+  },
+  setPaused(paused){sim.sleeping=paused;visibility()}
+};
 function visibility(){
-  const blocked=document.hidden||sim.skipped;
+  const blocked=document.hidden||sim.sleeping||sim.skipped;
   cancelAnimationFrame(frame);last=0;
   if(blocked)unobserved=true;
   else{
@@ -523,27 +574,32 @@ function render(now){
   }
   const k=1-Math.exp(-dt*(drag?23:7));
   for(const key in view)view[key]=abs(view[key]-goal[key])<.00001?goal[key]:mix(view[key],goal[key],k);
-  blend=mix(blend,sim.focus?1:0,k);
+  const target=sim.focus?1:0;
+  blend=abs(blend-target)<.0001?target:mix(blend,target,k);
+  if(!blend)returning=null;
   layout();
   if(sim.focus&&!byId[sim.focus])reset();
   positionCamera();
   const q=byId.quantum;
-  const seen=!!q&&q.sx>-q.sr&&q.sx<W+q.sr&&q.sy>-q.sr&&q.sy<H+q.sr;
+  const seen=!!q&&q.visible&&q.sx>-q.sr&&q.sx<W+q.sr&&q.sy>-q.sr&&q.sy<H+q.sr;
   if(moonVisible&&!seen&&q&&!sim.photo&&sim.focus!=='quantum'){
     stepMoon();
     frozenKey='';
     layout();positionCamera();
   }
   moonVisible=seen;
-  if(pointer&&!drag&&!sim.focus&&!document.querySelector('.name:hover'))setHover(hit(pointer.x,pointer.y));
+  if(pointer&&!drag&&!sim.quiet&&!document.querySelector('.name:hover'))setHover(hit(pointer.x,pointer.y));
   // A paused desktop with a stationary camera can keep its last canvas frame.
-  const settled=sim.paused&&abs(blend-(sim.focus?1:0))<.001&&Object.keys(view).every(key=>goal[key]===view[key]);
+  const settled=sim.paused&&blend===target&&Object.keys(view).every(key=>goal[key]===view[key]);
   const key=settled?[sim.t,sim.hover,sim.focus,sim.transparency,sim.photo,sim.inside,sim.interior,sim.inspectScout,options.realScale,sim.moon,W,H,dpr,options.labels,options.orbits,options.poles,options.light,options.focusFront,options.language,...Object.values(view),inspect.yaw,inspect.pitch].join('|'):'';
   if(key&&key===frozenKey)return;
   frozenKey=key;
   draw(sim.t);updateTime();updateObservation();
 }
-window.addEventListener('resize',()=>{frozenKey='';resize();if(sim.focus==='stranger')goal.pitch=strangerTilt-base});
+window.addEventListener('resize',()=>{
+  frozenKey='';drag=pointer=null;$('space').classList.remove('drag');
+  resize();if(sim.focus==='stranger')goal.pitch=strangerTilt-base;
+});
 document.addEventListener('visibilitychange',visibility);
 $('space').addEventListener('contentvisibilityautostatechange',e=>{sim.skipped=e.skipped;visibility()});
 resize();labelNodes();setupEvents();

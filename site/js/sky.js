@@ -66,11 +66,12 @@ const sky = (()=>{
       glint:bright&&i%3===0?{r:2+4*r(),s:r()*12,end:35+1255*sqrt(r())}:null});
   }
   let previous,previousDpr,cloud,data;
-  function paint(canvas,w,h,dpr,m){
-    if(previous&&previous.every((v,i)=>v===m[i])&&canvas.width===Math.round(w*dpr)&&
+  function paint(canvas,w,h,dpr,m,cx,cy,focal){
+    const key=[...m,cx,cy,focal];
+    if(previous&&previous.every((v,i)=>v===key[i])&&canvas.width===Math.round(w*dpr)&&
       canvas.height===Math.round(h*dpr)&&previousDpr===dpr)return;
-    previous=m;previousDpr=dpr;
-    const c=canvas.getContext('2d'),focal=.52*max(w,h);
+    previous=key;previousDpr=dpr;
+    const c=canvas.getContext('2d');
     if(canvas.width!==Math.round(w*dpr))canvas.width=Math.round(w*dpr);
     if(canvas.height!==Math.round(h*dpr))canvas.height=Math.round(h*dpr);
     c.setTransform(dpr,0,0,dpr,0,0);
@@ -82,7 +83,7 @@ const sky = (()=>{
     // in Cartesian coordinates avoids seams at the poles and full turns.
     const p=data.data;
     for(let j=0,i=0;j<H;j++)for(let k=0;k<W;k++,i+=4){
-      const u=((k+.5)/W-.5)*w/focal,v=(.5-(j+.5)/H)*h/focal;
+      const u=((k+.5)*w/W-cx)/focal,v=(cy-(j+.5)*h/H)/focal;
       const inv=1/sqrt(1+u*u+v*v);
       const x=(m[0]*u+m[1]*v-m[2])*inv,y=(m[3]*u+m[4]*v-m[5])*inv,z=(m[6]*u+m[7]*v-m[8])*inv;
       const a=3.6*x+1.7*z,b=latitude(x,y,z)*3.5;
@@ -100,8 +101,8 @@ const sky = (()=>{
     for(const star of stars){
       const {x,y,z}=star,depth=-(m[2]*x+m[5]*y+m[8]*z);
       if(depth<=0)continue;
-      const sx=w/2+focal*(m[0]*x+m[3]*y+m[6]*z)/depth;
-      const sy=h/2-focal*(m[1]*x+m[4]*y+m[7]*z)/depth;
+      const sx=cx+focal*(m[0]*x+m[3]*y+m[6]*z)/depth;
+      const sy=cy-focal*(m[1]*x+m[4]*y+m[7]*z)/depth;
       if(sx<-80||sy<-80||sx>w+80||sy>h+80)continue;
       const {color,glint}=star,sz=star.size*sizeScale;
       c.globalAlpha=star.alpha;
