@@ -15,6 +15,7 @@
   },
   "scripts": {
     "test": "node tests/run.cjs",
+    "test:smoke": "node tests/run.cjs --smoke",
     "test:offline": "node tests/layout.cjs",
     "serve": "node tools/serve.cjs",
     "build:single": "node tools/bundle.mjs"

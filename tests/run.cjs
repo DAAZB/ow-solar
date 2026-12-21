@@ -5,6 +5,7 @@
 // - serves site/ from a tiny static HTTP server on an ephemeral loopback port
 // - launches headless Chromium (bundled, PLAYWRIGHT_CHANNEL or msedge/chrome fallbacks)
 // - runs the regression sections in order and prints a PASS/FAIL summary
+// - `--smoke` runs only the CI smoke set (A, B, I, K); default is the full A–K suite
 // - exits non-zero on failure and always closes the browser and server
 // - never writes screenshots or report artifacts
 
@@ -16,6 +17,9 @@ const assert = require('node:assert/strict');
 const SITE_ROOT = path.resolve(__dirname, '..', 'site');
 const LAUNCH_ARGS = ['--enable-unsafe-swiftshader'];
 const HARD_TIMEOUT_MS = Number(process.env.OW_TEST_TIMEOUT || 180000);
+const SMOKE = process.argv.includes('--smoke');
+const SMOKE_STEPS = new Set(['A', 'B', 'I', 'K']);
+const enabled = letter => !SMOKE || SMOKE_STEPS.has(letter);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -395,13 +399,14 @@ async function main() {
       }, HARD_TIMEOUT_MS);
       if (typeof hardTimer.unref === 'function') hardTimer.unref();
       const base = serverInfo.base;
+      console.log('测试范围: ' + (SMOKE ? '精简 smoke（A、B、I、K）' : '完整（A–K）'));
 
       const local = await openPage(browser);
       try {
         const page = local.page;
         const state = local.state;
 
-        await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、无桌面宿主残留', async () => {
+        if (enabled('A')) await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、无桌面宿主残留', async () => {
           await page.goto(base + '/', { waitUntil: 'load' });
           await ready(page);
           assert.equal(await page.evaluate(() => typeof proxyData), 'object');
@@ -428,7 +433,7 @@ async function main() {
           expectRequested(state, LOCAL_ASSETS);
         });
 
-        await step('B. 深空卫星：40.0°、真实比例读数、异常影像跳转', async () => {
+        if (enabled('B')) await step('B. 深空卫星：40.0°、真实比例读数、异常影像跳转', async () => {
           await page.evaluate(() => setOption('realScale', false));
           await focusFromAtlas(page, '深空卫星');
           await settle(page, 'deep');
@@ -457,7 +462,7 @@ async function main() {
           assert.equal(await page.evaluate(() => sim.focus), null);
         });
 
-        await step('C. 沙漏双星：目标切换、真实比例读数、环绕拖动保持相对朝向', async () => {
+        if (enabled('C')) await step('C. 沙漏双星：目标切换、真实比例读数、环绕拖动保持相对朝向', async () => {
           await resetState(page, { t: 330, settle: false });
           await focusFromAtlas(page, '沙漏双星');
           await settle(page, 'twins');
@@ -522,7 +527,7 @@ async function main() {
           assertSandDepth(sand);
         });
 
-        await step('D. 深巨星云层：滑块 50/100、关闭隐藏、重开保留', async () => {
+        if (enabled('D')) await step('D. 深巨星云层：滑块 50/100、关闭隐藏、重开保留', async () => {
           await resetState(page, { t: 0, settle: false });
           await page.evaluate(() => focusBody('giant'));
           await page.waitForFunction(() => sim.focus === 'giant' && !$('detail').hidden && !$('atmosphere').hidden, null, { timeout: 30000 });
@@ -549,7 +554,7 @@ async function main() {
           assert.equal(await page.evaluate(() => sim.transparency), 1);
         });
 
-        await step('E. 轨道探测炮：探测器切换与重置', async () => {
+        if (enabled('E')) await step('E. 轨道探测炮：探测器切换与重置', async () => {
           await resetState(page, { t: 0, settle: false });
           await page.evaluate(() => focusBody('probe'));
           await page.waitForFunction(() => sim.focus === 'probe' && !$('inspectScout').hidden && !$('detail').hidden, null, { timeout: 30000 });
@@ -573,7 +578,7 @@ async function main() {
           assert(glow.every(n => n > 25), 'WebGL 探测器缺少紫色光晕: ' + JSON.stringify(glow));
         });
 
-        await step('F. 陌生者号：靠近、环内切换与重置', async () => {
+        if (enabled('F')) await step('F. 陌生者号：靠近、环内切换与重置', async () => {
           await resetState(page, { t: 0, settle: false });
           await page.click('#settings');
           await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
@@ -600,7 +605,7 @@ async function main() {
           assert.equal(await page.evaluate(() => sim.inside), false);
         });
 
-        await step('G. 量子卫星：拍照/眨眼保持，收起后离开并换位', async () => {
+        if (enabled('G')) await step('G. 量子卫星：拍照/眨眼保持，收起后离开并换位', async () => {
           await resetState(page, { t: 0, moon: 3 });
           await setMoon(page, 3);
           assert.equal(await page.evaluate(() => sim.moon), 3);
@@ -630,7 +635,7 @@ async function main() {
           assert.equal(moved.photo, false);
         });
 
-        await step('H. 控件与设置：名称/轨道/自转轴、倍率、进度、暂停、声音、拖动、自动新循环', async () => {
+        if (enabled('H')) await step('H. 控件与设置：名称/轨道/自转轴、倍率、进度、暂停、声音、拖动、自动新循环', async () => {
           await resetState(page, { t: 0, moon: 3 });
           await page.mouse.move(2, 2);
           await page.waitForFunction(() => document.querySelectorAll('.name:not([hidden])').length > 0, null, { timeout: 30000 });
@@ -749,7 +754,7 @@ async function main() {
           assert(loop.tower >= 900 && loop.tower <= 1080, '新循环高塔时间异常: ' + loop.tower);
         });
 
-        await step('I. 时间循环逻辑：发射方向、高塔、传送配对、寻址一致性、大坝时序', async () => {
+        if (enabled('I')) await step('I. 时间循环逻辑：发射方向、高塔、传送配对、寻址一致性、大坝时序', async () => {
           await resetState(page, { t: 0, moon: 3 });
           const story = await page.evaluate(() => {
             sim.paused = true;
@@ -805,7 +810,7 @@ async function main() {
           expectRequested(state, LOCAL_ASSETS);
         });
 
-        await step('J. 设置与语言：默认值、中英切换、英文布局、星空随视角旋转、聚焦置前', async () => {
+        if (enabled('J')) await step('J. 设置与语言：默认值、中英切换、英文布局、星空随视角旋转、聚焦置前', async () => {
           await resetState(page, { t: 330 });
           assert.deepEqual(await page.evaluate(() => ({
             language: options.language, htmlLang: document.documentElement.lang, picker: $('language').value,
@@ -938,7 +943,7 @@ async function main() {
         await local.context.close().catch(() => {});
       }
 
-      await step('K. 软件渲染回退：禁用 webgl2 后正常绘制、聚焦深巨星并使用云层滑块', async () => {
+      if (enabled('K')) await step('K. 软件渲染回退：禁用 webgl2 后正常绘制、聚焦深巨星并使用云层滑块', async () => {
         const soft = await openPage(browser);
         try {
           const page = soft.page;

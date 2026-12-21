@@ -183,11 +183,11 @@ ref/**/Nomai_Probe.glb            ─┴─→ tools/bake.py ──→ site/js/p
 - 覆盖：各天体 `meshLibrary`/`models` 的包络不超过布局半径；多组俯仰/偏航/横竖屏（含 390×844 竖屏）下遍历完整循环（步长 0.25 秒）与全部 6 个量子卫星位置，校验任意两投影轮廓的净空 `> 1.2`；双星最小间距；深空卫星按空余空间缩放且保持极轨相位；相邻帧位移 `< 20` 且偏移有限；跳过按设计遮日的陌生者号与仅信标的深空卫星重叠。
 - 输出 `PASS: full loops {...}` 摘要；失败时以非 0 退出。
 
-### 8.2 浏览器回归：`tests/run.cjs`（`npm test`）
+### 8.2 浏览器回归：`tests/run.cjs`（`npm test` / `npm run test:smoke`）
 
 - 使用 Playwright 以 headless 模式运行 Chromium；默认使用 Playwright 自带的 Chromium，启动失败时依次尝试本机 `msedge`、`chrome`，也可用 `PLAYWRIGHT_CHANNEL` 指定（`chromium` 表示使用自带版本）。启动参数包含 `--enable-unsafe-swiftshader`，便于无 GPU 的 CI 环境运行 WebGL 2。
 - runner 在 `127.0.0.1` 的随机端口启动一个仅服务 `site/` 的静态 HTTP 服务（不依赖 `tools/serve.cjs`，根路径为 `/`，`/favicon.ico` 返回 204 以避免控制台 404 噪声）；以 `1440×840` 视口与 `reducedMotion: 'reduce'` 打开页面，因此同时验证了「减少动态效果时初次加载暂停」。它记录 `pageerror`、控制台 error、HTTP ≥ 400 响应、请求失败与全部请求 URL，检查同源并核对预期资源清单（含 `/js/proxies.js`）；**不写截图或报告**。
-- 依次执行 A–K 共 11 组检查（输出 `PASS/FAIL` 行与末尾汇总，失败时退出码为 1；`OW_TEST_TIMEOUT` 可调整硬超时，默认 180 秒；`DEBUG=1` 可打印失败栈）：
+- 默认依次执行 A–K 共 11 组检查（输出 `PASS/FAIL` 行与末尾汇总，失败时退出码为 1；`OW_TEST_TIMEOUT` 可调整硬超时，默认 180 秒；`DEBUG=1` 可打印失败栈）；传入 `--smoke`（`npm run test:smoke`）时只运行 A、B、I、K 四组，供 CI 使用。
   - **A. 站点入口**：同源、无错误与 4xx、`proxyData` 15 项（含 `scout`）、`models.deep` 非空、WebGL 2 可用、索引 15 项、无桌面宿主 API 残留（`desktop` 未定义、`sim` 无 `sleeping`）、默认设置（`language = 'zh-CN'`、`poles = focusFront = false`、`realScale = true`、`#language` 两项、`html lang = zh-CN`）、`bodiesInfo`/`twinInfo`/`anomaly`/`scoutInfo` 四方元组结构、资源加载清单匹配；
   - **B. 深空卫星**：`40.0°` 读数、真实比例读数（26,000 m / 1317.08 s）、「查看异常影像」跳转到深空信号并保持时间与暂停、重置；
   - **C. 沙漏双星**：整体/灰烬/余烬切换、真实比例读数（5,000 m / 250 m）、`orbitFocus` 拖动保持相对朝向与 500 m 间距；末尾在 WebGL 路径上对比有/无沙柱的离屏渲染，断言沙柱只遮住远星（`far > 100` 且 `near < far * .05`）；
@@ -203,14 +203,15 @@ ref/**/Nomai_Probe.glb            ─┴─→ tools/bake.py ──→ site/js/p
 
 ### 8.3 持续集成
 
-- `.github/workflows/ci.yml` 在推送到 `main` 或针对 `main` 的拉取请求时运行（`ubuntu-latest`，`timeout-minutes: 20`，`contents: read`）：
+- `.github/workflows/ci.yml` 在推送到 `main` 或针对 `main` 的拉取请求时运行（`ubuntu-latest`，`timeout-minutes: 10`，`contents: read`），只做精简测试：
   1. `actions/checkout@v4`；
   2. `actions/setup-node@v4`（Node.js 20）；
   3. `npm install --no-audit --no-fund`；
   4. `npx playwright install --with-deps chromium`；
   5. `npm run test:offline`（离线布局回归）；
-  6. `npm test`（浏览器回归，A–K 共 11 组）。
-- 本地提交前建议至少运行 `npm run test:offline`；改动交互、渲染或入口时请运行 `npm test`。
+  6. `npm run test:smoke`（精简浏览器回归 A、B、I、K；`DEBUG=1`、`OW_TEST_TIMEOUT=300000`）。
+- GitHub Actions 的 Linux runner 无 GPU，headless Chromium 通过 SwiftShader 软件渲染，完整 A–K（尤其 H 组控件与 J 组双语布局）耗时很长且容易受超时影响；因此 CI 只保留入口/WebGL、深空卫星、循环逻辑与软件回退四组冒烟检查，完整的控件、双语、云层、双星沙柱、陌生者号、量子卫星、探测炮等回归请在本地运行 `npm test`。
+- 本地提交前建议至少运行 `npm run test:offline`；改动交互、渲染或入口时请运行 `npm test`（或至少 `npm run test:smoke`）。
 
 ## 9. 构建与部署
 
@@ -235,7 +236,7 @@ ref/**/Nomai_Probe.glb            ─┴─→ tools/bake.py ──→ site/js/p
 
 ### 9.4 工程配置
 
-- `package.json`：`private`，版本 `0.4.0`，`license: MIT`，作者与仓库/主页/Issue 元数据；脚本 `test`、`test:offline`、`serve`、`build:single`；开发依赖 `playwright`。
+- `package.json`：`private`，版本 `0.4.0`，`license: MIT`，作者与仓库/主页/Issue 元数据；脚本 `test`、`test:smoke`、`test:offline`、`serve`、`build:single`；开发依赖 `playwright`。
 - `.gitignore`：`node_modules/`、`dist/`、`coverage/`、`test-results/`、`playwright-report/`、日志、`/ref/`、Python 缓存与编辑器文件等。
 - `.gitattributes`：统一 LF；图片为二进制；`site/js/proxies.js` 标记 `linguist-generated=true -diff`。
 - 新增/重命名脚本时：同步更新 `site/index.html`、`tests/layout.cjs` 的 `source` 列表、`tests/run.cjs` 的断言（如适用）、`tools/bundle.mjs` 与本文件。

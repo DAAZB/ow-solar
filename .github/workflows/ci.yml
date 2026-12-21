@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,8 +26,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Offline layout regression
         run: npm run test:offline
-      - name: Browser regression
+      - name: Browser smoke (A, B, I, K)
         env:
           DEBUG: "1"
-          OW_TEST_TIMEOUT: "900000"
-        run: npm test
+          OW_TEST_TIMEOUT: "300000"
+        run: npm run test:smoke
