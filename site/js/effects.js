@@ -2,13 +2,12 @@
 // Both station meshes have the large chamber on +Y, both spires on +Z.
 // Undo the map's foreshortening to recover the sunward yaw in the ecliptic.
 function stationAngles(b){
-  const phase=Math.atan2(vertical?-b.x:b.y,tilt*(vertical?b.y:b.x));
-  return [-Math.PI/2-phase,Math.asin(tilt),vertical?-Math.PI/2:0];
+  return [-Math.PI/2-eclipticPhase(b),elevation,vertical?-Math.PI/2:0];
 }
 function launchAngles(){
   const [u,v,h]=cycle.vector;
   const d=project(u,v,h);
-  const sight=(u*sin(view.yaw)+v*cos(view.yaw))*sqrt(1-tilt*tilt)+h*tilt;
+  const sight=d.depth;
   const age=max(0,sim.t-1);
   return [Math.asin(clamp(sight,-1,1))+.17*sin(age*.041),
     .13*sin(age*.037),Math.PI-Math.atan2(d.y,d.x)+age*.008];
@@ -26,15 +25,22 @@ function deepAngles(){
 }
 function navigationLight(c,b){
   const m=b.frame,r=b.sr/modelMetres.deep;
-  const point=screenPoint(localPoint({...b,r:b.r/modelMetres.deep},m,...deepBeacon));
+  const position=localPoint({...b,r:b.r/modelMetres.deep},m,...deepBeacon);
+  const point=screenPoint(position);
   if(!point.visible)return;
   const lamp={x:point.sx,y:point.sy};
   const pulse=pow(.5+.5*cos(TAU*sim.t),8);
   // Keep the locator visible at subpixel sizes, but don't shine the
   // close-up halo through the housing when looking up from the array.
   const visibility=m[5]<0?smooth(.62,.91,hypot(m[3],m[4])):1;
+  const alpha=b.brightness*mix(1,visibility,smooth(8,40,b.sr));
+  if(scene3D.accelerated){
+    const z=(originDepth+position.depth*scale)/point.w;
+    scene3D.beacon(point.sx,point.sy,z,r,pulse,alpha);
+    return;
+  }
   c.save();c.globalCompositeOperation='lighter';
-  c.globalAlpha=b.brightness*mix(1,visibility,smooth(8,40,b.sr));
+  c.globalAlpha=alpha;
   halo(c,lamp.x,lamp.y,max(10,.78*r),'#ff2436',.15+.79*pulse);
   halo(c,lamp.x,lamp.y,max(4,.24*r),'#ff3930',.42+.55*pulse);
   circle(c,lamp.x,lamp.y,max(1.6,.055*r),pulse>.4?'#ffd3bb':'#ec413b');
@@ -263,7 +269,7 @@ function markTower(c){
   const [u,v,w]=g.center;
   const xyz=[0,1,2].map(j=>u*poses[i+j]+v*poses[i+4+j]+w*poses[i+8+j]+poses[i+12+j]);
   const m=white?scene3D.cameraBasis(view.yaw+(options.orbitFocus?0:inspect.yaw),
-    .12+(tilt-base)*1.33+(options.orbitFocus?0:inspect.pitch),0):crustBasis();
+    .12+view.pitch+(options.orbitFocus?0:inspect.pitch),0):crustBasis();
   const p=screenPoint(localPoint(b,m,...xyz));
   if(!p.visible)return;
   const r=clamp(g.bound*b.r*scale/p.w*hypot(poses[i],poses[i+1],poses[i+2])+7,14,112);

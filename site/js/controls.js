@@ -53,15 +53,18 @@ function setHover(id){
   sim.hover=id;
   $('space').classList.toggle('hot',!!id);
 }
+const wrapAngle=a=>Math.atan2(sin(a),cos(a));
 function reset(){
   frozenKey='';
   if(sim.focus&&focusRotation){
-    const wrap=a=>Math.atan2(sin(a),cos(a));
-    returning={yaw:wrap(inspect.yaw),pitch:wrap(inspect.pitch),start:blend};
+    returning={yaw:wrapAngle(inspect.yaw),pitch:wrapAngle(inspect.pitch),start:blend};
   }
   manualHide=false;
   sim.focus=null;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
   inspect.yaw=inspect.pitch=0;inspect.zoom=1;
+  // Discard completed revolutions before easing back to the home view.
+  view.yaw=wrapAngle(view.yaw);
+  view.pitch=wrapAngle(view.pitch);
   $('detail').hidden=true;closePopup();setHover(null);
   Object.assign(goal,{yaw:0,pitch:0,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0,z:1});wake();
 }
@@ -121,7 +124,9 @@ function focusBody(id,keepView=false){
   inspect.zoom=1;
   sim.focus=id;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
   if(id==='stranger'){
-    goal.yaw=strangerYaw;goal.pitch=strangerTilt-base;
+    goal.yaw=strangerYaw;goal.pitch=Math.asin(strangerTilt)-Math.asin(base);
+    view.yaw=goal.yaw+wrapAngle(view.yaw-goal.yaw);
+    view.pitch=goal.pitch+wrapAngle(view.pitch-goal.pitch);
   }
   showDetail();
 }
@@ -258,10 +263,12 @@ function timeString(sec){
 }
 function pauseState(){
   icons('run',sim.paused?'play':'pause',sim.paused?tr('继续循环','Resume loop'):tr('暂停循环','Pause loop'));
+  if(audio)finale.update();
 }
 function setSpeed(speed){
   sim.speed=speed;$('speed').querySelector('span').textContent=speed+'×';
   for(const b of $('speeds').children)b.setAttribute('aria-pressed',Number(b.value)===speed);
+  if(audio)finale.update();
 }
 function updateTime(force=false){
   const ending=sim.t>=schedule.collapse;
@@ -281,7 +288,7 @@ function zoomTo(z,x=W/2,y=H/2){
     inspect.zoom=clamp(inspect.zoom*z/goal.z,.53,1.63);
     return;
   }
-  z=clamp(z,.52,9);
+  z=clamp(z,.06,9);
   const k=z/goal.z;
   goal.dx=(goal.dx+W*.5-x)*k+x-W*.5;
   goal.dy=(goal.dy+H*.5-y)*k+y-H*.5;
@@ -299,7 +306,10 @@ function setupEvents(){
   $('towerJump').onclick=()=>replay(true);
   $('run').onclick=()=>{sim.paused=!sim.paused;pauseState()};
   $('restart').onclick=()=>{restartLoop();sim.t=0;sim.paused=false;pauseState();toast(tr('新的循环开始了','A new loop begins'))};
-  $('seek').oninput=e=>{sim.followTower=false;lastLayout=undefined;sim.t=Number(e.target.value)};
+  $('seek').oninput=e=>{
+    sim.followTower=false;lastLayout=undefined;sim.t=Number(e.target.value);
+    if(audio)finale.update(true);
+  };
   for(const v of [.25,.5,1,2,5,10,30,60]){
     const b=document.createElement('button');b.value=v;b.textContent=v+'×';
     b.onclick=()=>{setSpeed(v);closePopup()};$('speeds').append(b);
@@ -309,7 +319,10 @@ function setupEvents(){
   toggleButton('atlas','catalog');toggleButton('settings','options');
   $('signal').onclick=()=>focusBody('stranger');
   $('twinTarget').onchange=e=>focusBody(e.target.value);
-  $('approach').onclick=()=>{sim.inside=true;showDetail()};
+  $('approach').onclick=()=>{
+    sim.inside=true;
+    showDetail();
+  };
   $('interior').onclick=()=>{
     sim.interior=!sim.interior;
     inspect.pitch=inspect.yaw=0;showDetail();
@@ -335,6 +348,8 @@ function setupEvents(){
     catch{toast(tr('当前环境无法切换全屏','Fullscreen is unavailable'))}
   };
   document.addEventListener('fullscreenchange',fullLabel);
+  $('scope').onclick=signalscope.toggle;
+  $('ensemble').onclick=signalscope.toggleEnsemble;
   $('sound').onclick=()=>setSound(!soundOn);
   for(const id of Object.keys(options)){
     const node=$(id);
@@ -365,16 +380,19 @@ function setupEvents(){
     e.preventDefault();zoomTo(goal.z*Math.exp(-clamp(e.deltaY,-120,120)*.00186),x,y);
   };
   space.onpointerdown=e=>{
-    if(e.target.closest('button')||!e.isPrimary)return;
+    if(!e.isPrimary||e.target.closest('button'))return;
     space.setPointerCapture(e.pointerId);
     const {x,y}=mapPoint(e.clientX,e.clientY);
-    drag={x,y,panning:e.shiftKey||e.button!==0||goal.z>1.08,start:{...goal},angles:{...inspect},moved:false,id:hit(x,y,true)};
+    drag={x,y,panning:e.shiftKey||e.button!==0||goal.z>1.08,
+      start:{...goal},angles:{...inspect},moved:false,id:hit(x,y,true)};
   };
   space.oncontextmenu=e=>e.preventDefault();
   space.onpointermove=e=>{
-    if(e.target.closest('button'))return;
+    if(!e.isPrimary)return;
     const {x,y}=mapPoint(e.clientX,e.clientY);
-    pointer={x,y};
+    const name=e.target.closest('.name');
+    pointer={x,y,name:name?.dataset.id};
+    if(name&&!drag)return;
     if(!drag){setHover(hit(x,y));return}
     const dx=x-drag.x,dy=y-drag.y;
     if(!drag.moved&&hypot(dx,dy)<5)return;
@@ -389,11 +407,11 @@ function setupEvents(){
     if(drag.panning){
       goal.dx=start.dx+dx;goal.dy=start.dy+dy;
     }else{
-      goal.yaw=start.yaw+sign*dx*.006;goal.pitch=clamp(start.pitch-sign*dy*.002,minTilt-base,.99-base);
+      goal.yaw=start.yaw+sign*dx*.006;goal.pitch=start.pitch-sign*dy*.006;
     }
   };
   space.onpointerup=e=>{
-    if(!drag)return;
+    if(!drag||!e.isPrimary)return;
     if(!drag.moved){
       if(drag.id&&drag.id!==sim.focus)focusBody(drag.id,!!sim.focus);
       else if(sim.focus&&!drag.id)reset();
@@ -412,6 +430,7 @@ function setupEvents(){
     wake();
     if(e.target.matches('select'))return;
     if(e.key==='Escape'){if(popup)closePopup();else reset()}
+    if(e.key.toLowerCase()==='s'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat)signalscope.toggle();
     if(e.target.matches('input[type=range]'))return;
     if(e.target.closest('input,button')&&[' ','Enter','ArrowLeft','ArrowRight'].includes(e.key))return;
     if(e.key===' '){e.preventDefault();$('run').click()}
@@ -425,37 +444,103 @@ function setupEvents(){
 }
 
 
-let audio,master,soundOn=false;
+let audio,master,backgroundBus,musicBus,ambience,suspendTimer;
+let soundOn=true,reception=0,ambientTarget=0;
+function gainNode(destination,value){
+  const node=audio.createGain();
+  node.gain.value=value;
+  node.connect(destination);
+  return node;
+}
+function ensureAudio(){
+  if(audio)return true;
+  try{
+    audio=new AudioContext();
+    // Only the master reaches the device. The finale bypasses ambient
+    // ducking but shares the same background volume and master mute.
+    master=gainNode(audio.destination,Number(soundOn));
+    backgroundBus=gainNode(master,options.level/100);
+    musicBus=gainNode(master,finale.active?0:options.scopeLevel/100);
+    ambience=gainNode(backgroundBus,0);
+    if(audio.state==='running')startAmbience();
+    else audio.addEventListener('statechange',startAmbience);
+    return true;
+  }catch{
+    toast(tr('当前环境无法播放声音','Audio is unavailable'));
+    return false;
+  }
+}
+function startAmbience(){
+  if(audio.state!=='running')return;
+  audio.removeEventListener('statechange',startAmbience);
+  // A quiet ambient chord, with independently breathing overtones.
+  [73.42,110,146.83,220.3,277.18,329.63,440].forEach((f,i)=>{
+    const osc=audio.createOscillator(),level=audio.createGain();
+    const wave=audio.createOscillator(),amp=audio.createGain();
+    level.gain.value=.68/(1+i*.44);amp.gain.value=level.gain.value*.88;
+    wave.frequency.value=.027+i*.0093;wave.connect(amp).connect(level.gain);
+    osc.frequency.value=f;osc.connect(level).connect(ambience);osc.start();wave.start();
+  });
+}
+function setGain(node,value,fade=.035){
+  const now=audio.currentTime;
+  if(value===0){
+    node.gain.cancelScheduledValues(now);
+    node.gain.setValueAtTime(0,now);
+  }else node.gain.setTargetAtTime(value,now,fade);
+}
+function updateAmbience(strength=reception){
+  reception=strength;
+  if(!ambience)return;
+  const duck=.75*strength*min(1,options.scopeLevel/30);
+  const gain=finale.active?0:.125*(1-duck);
+  if(gain===ambientTarget)return;
+  setGain(ambience,gain,gain<ambientTarget?.08:.28);
+  ambientTarget=gain;
+}
+function updateMix(){
+  setGain(backgroundBus,options.level/100);
+  setGain(musicBus,finale.active?0:options.scopeLevel/100);
+  updateAmbience();
+}
+function audioBlocked(){
+  return document.hidden||sim.skipped;
+}
 function updateSound(){
-  if(!audio)return;
-  master.gain.setTargetAtTime(soundOn?options.level*.00125:0,audio.currentTime,.25);
-  if(document.hidden||sim.sleeping||sim.skipped)audio.suspend();
-  else if(soundOn)audio.resume();
-  else setTimeout(()=>{if(!soundOn)audio.suspend()},1100);
+  if(!audio&&(!soundOn||audioBlocked()||!ensureAudio()))return;
+  clearTimeout(suspendTimer);
+  setGain(master,Number(soundOn),.012);
+  updateMix();
+  finale.update();
+  if(audioBlocked())audio.suspend();
+  else if(soundOn){
+    if(audio.currentTime>0||navigator.userActivation?.hasBeenActive!==false)audio.resume();
+  }
+  else{
+    // The master is already silent. Allow any 200 ms voice releases
+    // to finish before freezing the clock, even on a quick double toggle.
+    suspendTimer=setTimeout(()=>{if(!soundOn)audio.suspend()},250);
+  }
 }
 function setSound(on){
   soundOn=on;
-  if(!audio&&on){
-    audio=new AudioContext();master=audio.createGain();
-    master.gain.value=0;master.connect(audio.destination);
-    // A quiet ambient chord, with independently breathing overtones.
-    [73.42,110,146.83,220.3,277.18,329.63,440].forEach((f,i)=>{
-      const osc=audio.createOscillator(),level=audio.createGain();
-      const wave=audio.createOscillator(),amp=audio.createGain();
-      level.gain.value=.68/(1+i*.44);amp.gain.value=level.gain.value*.88;
-      wave.frequency.value=.027+i*.0093;wave.connect(amp).connect(level.gain);
-      osc.frequency.value=f;osc.connect(level).connect(master);osc.start();wave.start();
-    });
-  }
   updateSound();
   $('sound').setAttribute('aria-pressed',on);
   soundLabel();
+}
+// Browsers may hold a new AudioContext until an actual user gesture.
+function resumeOnInteraction(e){
+  if(!soundOn||audioBlocked()||e.target.closest?.('#sound'))return;
+  if(audio?.state==='suspended')audio.resume();
+}
+for(const type of ['pointerdown','pointerup','keydown']){
+  document.addEventListener(type,resumeOnInteraction,{capture:true,passive:true});
 }
 function fullLabel(){
   icons('full',document.fullscreenElement?'contract':'expand',document.fullscreenElement?tr('退出全屏','Exit fullscreen'):tr('进入全屏','Enter fullscreen'));
 }
 function soundLabel(){
-  icons('sound',soundOn?'volume':'mute',soundOn?tr('关闭环境音','Mute ambience'):tr('开启环境音','Enable ambience'));
+  icons('sound',soundOn?'volume':'mute',soundOn?tr('关闭所有声音','Mute all sounds'):tr('开启所有声音','Enable all sounds'));
 }
 function optionLabels(){
   $('scaleNote').textContent=options.realScale?
@@ -520,32 +605,11 @@ function setOption(key,value){
     frozenKey='';
   }
   if(key==='light')$('stars').style.opacity=clamp(value/85);
-  if(key==='level')updateSound();
+  if(key==='level'||key==='scopeLevel')updateSound();
   if(key==='autoHide')wake();
 }
-function desktop(){
-  $('full').hidden=true;
-  optionLabels();
-}
-window.wallpaperPropertyListener={
-  applyGeneralProperties(props){
-    desktop();
-    if(props.fps)sim.fps=clamp(+props.fps,1,120);
-  },
-  applyUserProperties(props){
-    desktop();
-    for(const key in options){
-      const p=props[key.toLowerCase()];
-      if(p)setOption(key,p.value);
-    }
-    if(props.speed)setSpeed(+props.speed.value||1);
-    if(props.sound)setSound(props.sound.value);
-    if(props.still){sim.paused=props.still.value;pauseState()}
-  },
-  setPaused(paused){sim.sleeping=paused;visibility()}
-};
 function visibility(){
-  const blocked=document.hidden||sim.sleeping||sim.skipped;
+  const blocked=document.hidden||sim.skipped;
   cancelAnimationFrame(frame);last=0;
   if(blocked)unobserved=true;
   else{
@@ -567,7 +631,10 @@ function render(now){
   if(!sim.paused)sim.t+=dt*sim.speed;
   if(sim.t>=LOOP){
     sim.t%=LOOP;restartLoop();
+    // Leave the aperture already in the new overview, even after a close-up.
+    Object.assign(view,goal);blend=0;returning=null;tracked=undefined;
   }
+  if(audio)finale.update();
   if(sim.moon===0&&sim.t>=900&&!sim.photo)stepMoon();
   if(sim.followTower&&sim.focus==='brittle'&&sim.t>=cycle.events.find(g=>g.tower).arrival){
     focusBody('white');sim.followTower=true;
@@ -588,7 +655,9 @@ function render(now){
     layout();positionCamera();
   }
   moonVisible=seen;
+  signalscope.observeMoon(byId.quantum);
   if(pointer&&!drag&&!sim.quiet&&!document.querySelector('.name:hover'))setHover(hit(pointer.x,pointer.y));
+  signalscope.update();
   // A paused desktop with a stationary camera can keep its last canvas frame.
   const settled=sim.paused&&blend===target&&Object.keys(view).every(key=>goal[key]===view[key]);
   const key=settled?[sim.t,sim.hover,sim.focus,sim.transparency,sim.photo,sim.inside,sim.interior,sim.inspectScout,options.realScale,sim.moon,W,H,dpr,options.labels,options.orbits,options.poles,options.light,options.focusFront,options.language,...Object.values(view),inspect.yaw,inspect.pitch].join('|'):'';
@@ -598,10 +667,10 @@ function render(now){
 }
 window.addEventListener('resize',()=>{
   frozenKey='';drag=pointer=null;$('space').classList.remove('drag');
-  resize();if(sim.focus==='stranger')goal.pitch=strangerTilt-base;
+  resize();if(sim.focus==='stranger')goal.pitch=Math.asin(strangerTilt)-Math.asin(base);
 });
 document.addEventListener('visibilitychange',visibility);
 $('space').addEventListener('contentvisibilityautostatechange',e=>{sim.skipped=e.skipped;visibility()});
 resize();labelNodes();setupEvents();
-catalog();applyLanguage();
+catalog();applyLanguage();wake();
 visibility();

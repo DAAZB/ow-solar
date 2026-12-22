@@ -5,7 +5,10 @@ const LOOP=1363.314;
 const schedule={
   sandStart:120,sandEnd:1220,departure:405,sails:408,sailsOpen:420,
   dam:780,lowlands:790,isles:810,bridge:820,tower:1230,
-  expansion:600,station:690,comet:1188,redGiant:1260,collapse:1320,nova:1330,reset:1360
+  expansion:600,station:690,comet:1188,redGiant:1260,collapse:1320,nova:1330,
+  // Relative to the core flash at 01:25.45 in the reference. The overview
+  // sees the wave travel farther than the observer in the recording.
+  musicEnd:1322.6,whiteout:LOOP-9.5,mask:LOOP-5.7
 };
 const GD={cloudTop:950,cloudBase:850,tower:760,terrainTop:564,terrainBottom:295,
   ocean:500,current:450,barrier:200,coralTop:210,coralBottom:25};
@@ -91,6 +94,11 @@ const wavefront=[[1330,200],[1342.5,5000],[1347,8593],[1350,11691],[1354.5,16458
   [1356.2,20000],[1358.1,22538],[1358.4,23000],[1360,25296],[1375,50000]];
 function waveRadius(t){
   if(t<schedule.nova)return 0;
+  // The bright plasma lags the first, much faster pressure ripple.
+  if(t<wavefront[1][0]){
+    const u=(t-schedule.nova)/(wavefront[1][0]-schedule.nova);
+    return mix(wavefront[0][1],wavefront[1][1],u*u);
+  }
   for(let i=1;i<wavefront.length;i++){
     const [end,r1]=wavefront[i],[start,r0]=wavefront[i-1];
     if(t<=end)return mix(r0,r1,(t-start)/(end-start));

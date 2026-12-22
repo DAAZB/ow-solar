@@ -1,12 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const screenMap=$('scene'),ctx=screenMap.getContext('2d');
-const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:false,level:30,light:80 };
+const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:true,level:30,scopeLevel:30,light:80 };
 const sim={ t:0, speed:1, paused:matchMedia('(prefers-reduced-motion: reduce)').matches, moon:3,
-  inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, sleeping:false, skipped:false };
+  inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, skipped:false };
 const view={ yaw:0,pitch:0,z:1,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0 };
 const goal={...view};
-let W,H,dpr,unit,tilt,vertical,turned,base,originX,originY,scale,blend=0;
+let W,H,dpr,unit,elevation,tilt,depthCos,vertical,turned,base,originX,originY,scale,blend=0;
 let bodies=[],byId={};
 const tr=(zh,en)=>options.language==='en'?en:zh;
 const bodyName=info=>tr(info[0],info[1]);
@@ -90,9 +90,20 @@ function resize(){
 }
 function project(x,y,h=0){
   const u=x*cos(view.yaw)-y*sin(view.yaw);
-  const z=x*sin(view.yaw)+y*cos(view.yaw),c=sqrt(1-tilt*tilt);
-  const v=z*tilt-h*c,depth=z*c+h*tilt;
+  const z=x*sin(view.yaw)+y*cos(view.yaw);
+  const v=z*tilt-h*depthCos,depth=z*depthCos+h*tilt;
   return vertical?{x:-v,y:u,depth}:{x:u,y:v,depth};
+}
+// Invert the rotation using depth as well as screen position. This works
+// at an edge-on orbit and on either side of both poles.
+function unproject(p){
+  const x=vertical?p.y:p.x,y=vertical?-p.x:p.y,yaw=view.yaw;
+  const z=y*tilt+p.depth*depthCos,h=p.depth*tilt-y*depthCos;
+  return [x*cos(yaw)+z*sin(yaw),z*cos(yaw)-x*sin(yaw),h];
+}
+function eclipticPhase(p){
+  const along=abs(tilt)>1e-6?(vertical?-p.x:p.y)/tilt:p.depth/depthCos;
+  return Math.atan2(along,vertical?p.y:p.x);
 }
 function orbitPoint(r,a){return project(r*cos(a),r*sin(a))}
 // Same polar plane in both modes. Fit the full height of the diagram
@@ -109,14 +120,14 @@ function cometPoint(e){
 }
 function satelliteOffset(a,r){
   if(options.realScale)return orbitPoint(r,a);
-  const s=r*sin(a+view.yaw);
-  return {x:r*cos(a+view.yaw),y:s*.9,depth:s*sqrt(1-.9**2)};
+  const s=r*sin(a+view.yaw),angle=Math.asin(.9)+view.pitch;
+  return {x:r*cos(a+view.yaw),y:s*sin(angle),depth:s*cos(angle)};
 }
 // Proxy_HGT places Ember on +Z, Ash on -Z. The baked vertices already
 // include TowerTwin_Body's 90° turn. This frame follows the sand, while
 // the two surfaces start in that frame and then spin independently.
 function twinFrame(t){
-  return [-Math.PI/2-orbitalAngle(satellites.twins,t)-view.yaw,Math.asin(tilt),vertical?-Math.PI/2:0];
+  return [-Math.PI/2-orbitalAngle(satellites.twins,t)-view.yaw,elevation,vertical?-Math.PI/2:0];
 }
 // Apply the same orbital plane to the mesh and its centre. The extra
 // inclination of diagram moons is only used on their expanded tracks.
@@ -127,7 +138,7 @@ function surfaceAngles(id,t=sim.t){
     return angles;
   }
   const expanded=!options.realScale&&(id==='rock'||id==='lantern');
-  return [surfaceLongitude(id,t)-view.yaw,Math.asin(expanded?.9:tilt),vertical&&!expanded?-Math.PI/2:0];
+  return [surfaceLongitude(id,t)-view.yaw,expanded?Math.asin(.9)+view.pitch:elevation,vertical&&!expanded?-Math.PI/2:0];
 }
 // Work in the overview's frame until clearance and orbit placement are done.
 // Canvas Y points down, whereas the model matrices use Y up.
@@ -154,10 +165,7 @@ function orientScene(){
   }
   pair.ashNear=pair.ash.depth>pair.ember.depth;
 }
-function sightDepth(r,a){
-  return r*sin(a+view.yaw)*sqrt(1-tilt*tilt);
-}
-function add(id,p,r,color,depth=0){
+function add(id,p,r,color,depth=p.depth||0){
   const b={id,x:p.x,y:p.y,r,color,depth};
   bodies.push(b);byId[id]=b;return b;
 }
@@ -166,7 +174,6 @@ function add(id,p,r,color,depth=0){
 const outline={sun:1,twins:2.96,timber:1.36,brittle:1.26,giant:1.24,dark:1.28,
   hole:.65,rock:1.30,lantern:1.37,probe:1.62,quantum:1.01,sunstation:1.16,white:3.05,comet:1.84,deep:1.04};
 const clearance=5;
-const minTilt=.4;
 function footprint(b){
   const offset=b.id==='comet'?.8*b.r*b.tailScale:0;
   return {x:b.x+offset*cos(b.heading||0),y:b.y+offset*sin(b.heading||0),r:b.r*outline[b.id]};
@@ -187,7 +194,9 @@ function fitGroups(groups){
     const a=groups[i],b=groups[j];
     if(a.comet&&j===0&&sim.t>=1183)continue;
     const x=b.center.x-a.center.x,y=b.center.y-a.center.y,d=hypot(x,y);
-    const k=(d-clearance)/(reach(a,x/d,y/d)+reach(b,-x/d,-y/d));
+    // At an exact conjunction even a point cannot clear the neighbour.
+    // Keep a small visible silhouette and let the depth buffer handle it.
+    const k=d<=clearance ? .06 : max(.06,(d-clearance)/(reach(a,x/d,y/d)+reach(b,-x/d,-y/d)));
     a.factor=min(a.factor,k);
     b.factor=min(b.factor,k);
   }
@@ -237,13 +246,14 @@ let lastLayout;
 function layout(){
   const previous=byId;
   bodies=[];byId={};
-  tilt=clamp(base+view.pitch,minTilt,.99);
+  elevation=Math.asin(base)+view.pitch;
+  tilt=sin(elevation);depthCos=cos(elevation);
   const t=sim.t;
   const radius=display(sunMetres(t),sunMetres(t)*.03);
   add('sun',{x:0,y:0},radius,'#ffad50');
   for(const [id,browse,size,color] of primary){
     const orbit=orbits[id],r=display(orbit.r,browse),a=orbitalAngle(orbit);
-    const b=add(id,orbitPoint(r,a),bodySize(id,size),color,sightDepth(r,a));
+    const b=add(id,orbitPoint(r,a),bodySize(id,size),color);
     b.angle=a;b.track=r;
   }
   const groups=bodies.map(center=>({center,members:[center],factor:1}));
@@ -253,7 +263,7 @@ function layout(){
     const pos=orbitPoint(r,a);
     if(!options.realScale){
       // Enlarge the diagram orbit without tipping its normal away from north.
-      const stretch=r/hypot(pos.x,pos.y);
+      const stretch=r/max(.4*r,hypot(pos.x,pos.y));
       pos.x*=stretch;pos.y*=stretch;pos.depth*=stretch;
     }
     const station=add('sunstation',pos,bodySize('sunstation',10),'#ffca87',pos.depth);
@@ -279,12 +289,12 @@ function layout(){
   // Ease a detour back onto the orbit during playback. A seek, restart or
   // camera change starts a new solution independent of the previous frame.
   const dt=sim.t-lastLayout?.t;
-  const decay=dt>=0&&dt<=2.5&&lastLayout.yaw===view.yaw&&lastLayout.tilt===tilt&&lastLayout.vertical===vertical?
+  const decay=dt>=0&&dt<=2.5&&lastLayout.yaw===view.yaw&&lastLayout.elevation===elevation&&lastLayout.vertical===vertical?
     Math.exp(-dt*1.45):0;
-  lastLayout={t:sim.t,yaw:view.yaw,tilt,vertical};
+  lastLayout={t:sim.t,yaw:view.yaw,elevation,vertical};
   // Protect the fixed white-hole position before sizing the outer moons.
   const whiteAngle=Math.PI+mapAngle;
-  const white=add('white',orbitPoint(display(23000,704),whiteAngle),bodySize('white',13),'#cbeaff',sightDepth(display(23000,704),whiteAngle));
+  const white=add('white',orbitPoint(display(23000,704),whiteAngle),bodySize('white',13),'#cbeaff');
   groups.push({center:white,members:[white],factor:1});
   if(t<schedule.comet){
     const {E,distance,melt}=cometState(t);
@@ -294,8 +304,7 @@ function layout(){
     comet.tailScale=hypot(p.x,p.y)/hypot(p.x,p.y,p.depth);
     // Synchronous rotation about the orbit normal. Rolling the model in
     // screen space would make the pole follow the apparent tail heading.
-    const phase=Math.atan2(vertical?-p.x:p.y,tilt*(vertical?p.y:p.x));
-    comet.angles=[-phase,Math.asin(tilt),vertical?-Math.PI/2:0];
+    comet.angles=[-eclipticPhase(p),elevation,vertical?-Math.PI/2:0];
     comet.melt=melt;comet.distance=distance;
     comet.eccentricAnomaly=E;comet.onOrbit=p;
     if(!options.realScale){
@@ -312,7 +321,7 @@ function layout(){
   if(!options.realScale){
     // Expand along the actual line of centres, including depth. Flattening
     // this orbit into the screen plane used to tip the sand off the equator.
-    const stretch=spacing/hypot(delta.x,delta.y);
+    const stretch=spacing/max(.4*spacing,hypot(delta.x,delta.y));
     delta.x*=stretch;delta.y*=stretch;delta.depth*=stretch;
   }
   // The two pivots can be followed individually, but share one envelope
@@ -344,7 +353,7 @@ function layout(){
   const dist=display(strangerDistance(t),435+365*(strangerDistance(t)-strangerStart)/81000);
   const radial=dist*sqrt(1-strangerTilt**2);
   const s=project(radial*sin(strangerYaw),radial*cos(strangerYaw),dist*strangerTilt);
-  const front=cos(view.yaw-strangerYaw)>.1;
+  const front=s.depth>0;
   const sr=bodySize('stranger',sim.inside?50:34);
   if((front&&hypot(s.x,s.y)<sunRadius+sr)||sim.focus==='stranger'){
     const b=add('stranger',s,sr,'#9ef0cb',s.depth);
@@ -391,7 +400,10 @@ function positionCamera(){
     // The anomaly is an alignment on the map. Keep the Sun visible around
     // its enlarged diagram silhouette until the user chooses to approach.
     goal.perspective=follow.cloaked?0:1;
-    goal.z=clamp(min(W,H)*.221/(unit*(follow.extent||follow.r)),1.25,follow.id==='deep'?10000:360);
+    // Hold the viewing distance during collapse instead of zooming in on
+    // the shrinking star and losing the scale of the explosion.
+    const size=follow.id==='sun'&&sim.t>=schedule.collapse?display(4000,120):follow.extent||follow.r;
+    goal.z=clamp(min(W,H)*.221/(unit*size),1.25,follow.id==='deep'?10000:360);
     if(sim.focus==='deep')goal.z*=1.22;
     if(sim.inside)goal.z*=1.13;
     if(sim.focus==='white')goal.z*=options.realScale?.43:.64;
@@ -496,10 +508,6 @@ function drawSand(b,half,light,dim){
   const [yaw,pitch,roll]=twinFrame(t);
   scene3D.draw('stream',originX+b.x*scale,originY+b.y*scale,half*scale,yaw,pitch,roll,light,dim,0,0,width,originDepth+b.depth*scale);
 }
-function sun(c,r){
-  halo(c,0,0,r*2.9,'#d94a05',.29);
-  halo(c,0,0,r*1.69,'#ff7a02',.64);
-}
 function tail(c,b){
   const len=options.realScale?17*3000/modelMetres.comet:clamp(28000/hypot(b.x,b.y),42,120)+120;
   const facing=b.tailScale;
@@ -540,7 +548,7 @@ function drawBody(c,b){
     }
   }
   c.translate(b.sx,b.sy);c.scale(scale/b.w,scale/b.w);
-  if(id==='sun')sun(c,r);
+  if(id==='sun')supernova.corona(c,r);
   if(id==='comet')tail(c,b);
   if(id==='white')halo(c,0,0,2.6*r,'#a6d7ff',.44);
   if(id==='lantern')halo(c,0,0,2.4*r,'#ff4d1f',.58);
@@ -565,7 +573,7 @@ function drawModel(b,dim){
   }
   if(selected&&sim.inspectScout){
     scene3D.draw('scout',originX+b.x*scale,originY+b.y*scale,b.r*scale*1.1,view.yaw+Math.PI-.62+(local?inspect.yaw:0),
-      (tilt-base)*1.33+.5+(local?inspect.pitch:0),.35,[.47,.62,.63],1,0,0,1,originDepth+b.depth*scale);
+      view.pitch+.5+(local?inspect.pitch:0),.35,[.47,.62,.63],1,0,0,1,originDepth+b.depth*scale);
     return;
   }
   const part=(id,p,r)=>{
@@ -581,7 +589,7 @@ function drawModel(b,dim){
     }else if(id==='stranger'){
       y=yaw-.68;x=pitch+.16;z=.15;
     }else if(id==='hole'){
-      y=view.yaw+yaw;x=(tilt-base)*1.33+pitch+.12;z=0;
+      y=view.yaw+yaw;x=view.pitch+pitch+.12;z=0;
     }else{
       [y,x,z]=surfaceAngles(id);
       y+=yaw;x+=pitch;
@@ -624,22 +632,6 @@ function lava(c){
     halo(c,p.sx,p.sy,7*k,'#ff4915',.82);circle(c,p.sx,p.sy,1.4*k,'#ffbd55');
   }
 }
-function explosion(c){
-  if(sim.t<schedule.nova)return;
-  const radius=waveRadius(sim.t);
-  const d=display(radius,radius*.031)*scale/max(.08,byId.sun.w);
-  const {sx:x,sy:y}=byId.sun;
-  c.save();
-  halo(c,x,y,d*1.52+20,'#68aaff',.55);
-  const light=c.createRadialGradient(x,y,0,x,y,d);
-  light.addColorStop(0,'#edfcff');light.addColorStop(.8,'#91d5ffec');light.addColorStop(1,'#3c8cdea0');
-  circle(c,x,y,d,light);
-  path(c,x,y,d,d,'#dafbff',max(1,unit*2));
-  const fade=smooth(schedule.reset,LOOP,sim.t);
-  if(fade){c.fillStyle='rgba(0,3,8,'+fade+')';c.fillRect(0,0,W,H)}
-  c.restore();
-}
-
 const names=new Map();
 const labelDirs={
   dark:[1,1],giant:[1,1],timber:[1,-1],brittle:[1,1],quantum:[1,1],
@@ -650,6 +642,7 @@ function labelNodes(){
     const el=document.createElement('button');
     el.className='name'+(minor.has(key)?' minor':'');
     el.hidden=true;
+    el.dataset.id=key;
     el.onclick=()=>focusBody(key);
     el.onpointerenter=()=>setHover(key);
     el.onpointerleave=()=>setHover(null);
@@ -662,10 +655,13 @@ function drawNames(c){
   const m=clamp(unit,.6,1.8);
   const gap=vertical?7:13*m;
   const order=['stranger','giant','dark','brittle','timber','twins','sun','quantum','comet','white','deep','rock','lantern','probe','sunstation'];
-  if(!sim.quiet&&blend<.44 && sim.t<schedule.nova)for(const id of order){
+  if(!sim.quiet&&blend<.44&&view.z>=.4&&sim.t<schedule.nova)for(const id of order){
     const b=byId[id],hovered=groupId(sim.hover)===id;
     if(!b?.visible || (!options.labels&&!hovered) || (minor.has(id)&&!hovered&&view.z<1.45))continue;
     if(b.sx<0||b.sx>W||b.sy<0||b.sy>H)continue;
+    // The leader line also has a red dot. Hide it when a nearer body
+    // covers the satellite, just as we do for its navigation light.
+    if(id==='deep'&&hit(b.sx,b.sy)!=='deep')continue;
     const el=names.get(id);
     const font=minor.has(id)?size*.83:size;
     const w=font*el.widthEm,h=font*1.55;
@@ -760,12 +756,20 @@ function drawMeshes(ordered){
   for(const b of ordered){
     if(options.focusFront&&b.id===sim.focus)scene3D.pin();
     drawModel(b,b.brightness??1);
+    // Software tiles are painted back to front, including the locator.
+    if(b.id==='deep'&&!scene3D.accelerated&&!scene3D.picking)navigationLight(ctx,b);
   }
 }
 function draw(t){
   const c=ctx;
+  document.body.classList.toggle('transit',t>schedule.whiteout-2.25);
   c.clearRect(0,0,W,H);
-  const skyBasis=scene3D.basis(-view.yaw,Math.asin(tilt),vertical?-Math.PI/2:0);
+  if(t>=schedule.whiteout){
+    drawNames(c);
+    drawPassage(c,t);
+    return;
+  }
+  const skyBasis=scene3D.basis(-view.yaw,elevation,vertical?-Math.PI/2:0);
   sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis),lens.cx,lens.cy,mix(.42*max(W,H),lens.focal,blend));
   sky.twinkle(c,t,options.light/100);
   const ordered=sceneObjects(),focus=groupId(sim.focus);
@@ -783,6 +787,8 @@ function draw(t){
   focusAxes.length=0;
   drawMeshes(ordered);
   if(!sim.inside&&!sim.inspectScout)drawTracks();
+  if(scene3D.accelerated&&byId.deep.frame)navigationLight(c,byId.deep);
+  if(!sim.inside&&!sim.inspectScout)supernova.plasma();
   scene3D.end();
   if(!sim.inside&&!sim.inspectScout){
     c.save();
@@ -791,7 +797,6 @@ function draw(t){
     c.globalAlpha=byId.brittle.brightness||0;impacts(c);
     c.restore();
     c.save();c.globalAlpha=byId.white.brightness||0;whiteFlash(c,byId.white);c.restore();
-    if(byId.deep.frame)navigationLight(c,byId.deep);
   }
   drawAxes(c);
   if(!sim.quiet&&sim.followTower)markTower(c);
@@ -805,5 +810,7 @@ function draw(t){
     c.save();c.globalAlpha=.46*(1-t*.5)*(sin(t*13)**4);
     c.fillStyle='#000';c.fillRect(0,0,W,H);c.restore();
   }
-  drawNames(c);if(!sim.inside&&!sim.inspectScout)explosion(c);
+  drawNames(c);
+  if(!sim.inside&&!sim.inspectScout)supernova.burst(c);
+  if(t>schedule.whiteout-4)drawPassage(c,t);
 }

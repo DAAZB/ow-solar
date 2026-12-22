@@ -3,5 +3,6 @@
 *.jpg binary
 *.png binary
 
-# Generated mesh payload: a very long single line, keep it out of diffs and language stats.
+# Generated payloads with very long lines: keep them out of diffs and language stats.
 site/js/proxies.js linguist-generated=true -diff
+site/js/score.js linguist-generated=true -diff

@@ -41,6 +41,15 @@ const scene3D=(()=>{
       float d=distance(normalize(p.xy),vec2(cos(theta),sin(theta)));
       p.xy*=1.-.125*exp(-d*d*36.);
     }
+    if(flags.x==2. && time>1240.){
+      float s=time-1320.;
+      float instability=.009*smoothstep(-80.,0.,s)+.105*smoothstep(0.,6.,s);
+      instability*=1.-smoothstep(8.7,10.,s);
+      vec3 n=normalize(p);
+      float bulge=sin(dot(n,vec3(5.,4.,-7.))+s*1.18)*sin(dot(n,vec3(4.,-5.,3.))-s*.72);
+      float crest=sin(n.x*17.+sin(n.z*12.)+s*1.74)*cos(n.y*13.-s*2.2);
+      p*=1.+instability*(bulge+.35*crest+.11*sin(dot(n,vec3(43.,-33.,28.))+s*3.));
+    }
     local=position;
     color=albedo;
     kind=int(flags.x);
@@ -55,18 +64,7 @@ const scene3D=(()=>{
     vec2 projected=xy-optics.xy+w*optics.xy;
     gl_Position=vec4((2.*projected/screen-w)*vec2(1.,-1.),.8*w-optics.w*d,w);
   }`;
-  const fragment=`#version 300 es
-  precision highp float;
-  precision highp int;
-  layout(std140) uniform Movements { mat4 poses[256]; };
-  in vec3 local,world,color;
-  flat in int kind;
-  uniform vec3 light;
-  uniform float time,brightness,melt,cloudOpacity;
-  uniform int portal,pick,lensPass;
-  uniform sampler2D behind;
-  uniform bool lampsOnly;
-  out vec4 result;
+  const turbulence=`
   float hash(vec3 v){
     vec3 p=fract(v*.1031);
     p+=dot(p,p.yxz+33.33);
@@ -83,6 +81,20 @@ const scene3D=(()=>{
   float clouds(vec3 p){
     return .56*noise(p)+.27*noise(p*2.07+42.)+.12*noise(p*4.13)+.05*noise(p*8.11);
   }
+  `;
+  const fragment=`#version 300 es
+  precision highp float;
+  precision highp int;
+  layout(std140) uniform Movements { mat4 poses[256]; };
+  in vec3 local,world,color;
+  flat in int kind;
+  uniform vec3 light;
+  uniform float time,brightness,melt,cloudOpacity;
+  uniform int portal,pick,lensPass;
+  uniform sampler2D behind;
+  uniform bool lampsOnly;
+  out vec4 result;
+  ${turbulence}
   vec3 spin(vec3 p,vec3 center,float width,float speed){
     float d=distance(p,center),a=exp(-d*d/width)*speed;
     return p*cos(a)+cross(center,p)*sin(a)+center*dot(center,p)*(1.-cos(a));
@@ -129,8 +141,14 @@ const scene3D=(()=>{
       vec3 fire=mix(vec3(1.,.334,.035),vec3(1.,.69,.086),patches);
       fire+=.095*pow(limb,3.);
       float age=smoothstep(600.,1260.,time);
-      base=mix(fire,fire*vec3(.975,.39,.29),age);
-      base=mix(base,vec3(.77,.91,1.),smoothstep(1320.,1330.,time));
+      vec3 giant=mix(vec3(.49,.026,.041),vec3(1.,.145,.051),patches);
+      giant+=vec3(.14,.036,.014)*noise(q*6.+time*.11);
+      base=mix(fire,giant,age);
+      float s=time-1320.;
+      float heat=s+(field-.5)*2.3-limb*.49;
+      base=mix(base,vec3(1.,.265,.115),smoothstep(0.,2.8,heat));
+      base=mix(base,vec3(1.,.985,.31),smoothstep(2.2,6.9,heat));
+      base=mix(base,vec3(1.),smoothstep(6.25,8.95,heat));
       emission=1.;
     }else if(kind==3){
       if(cloudOpacity<1.&&world.z<0.)discard;
@@ -256,7 +274,7 @@ const scene3D=(()=>{
   }`;
   const canvas=document.createElement('canvas');
   const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,depth:true,powerPreference:'low-power'});
-  let active=false,program,uniform,offsets,posesDirty,trackProgram,trackVAO,trackBuffer,lensTexture;
+  let active=false,program,uniform,offsets,posesDirty,trackProgram,trackVAO,trackBuffer,lensTexture,plasma;
   function init(){
     function compile(kind,code){
       const shader=gl.createShader(kind);
@@ -320,6 +338,7 @@ const scene3D=(()=>{
       gl.enableVertexAttribArray(index);gl.vertexAttribPointer(index,count,gl.FLOAT,false,32,offset);
     }
     gl.bindVertexArray(null);
+    plasma=supernova.createPlasma(gl,compile,turbulence);
     gl.enable(gl.DEPTH_TEST);
     active=true;
   }
@@ -416,14 +435,37 @@ const scene3D=(()=>{
     vertex(a,-1);vertex(a,1);vertex(b,-1);
     vertex(b,-1);vertex(a,1);vertex(b,1);
   }
-  function flushTracks(){
+  // The beacon shares the orbit ribbons' vertex format and depth test.
+  // Keep the glow translucent so even a partial occultation clips it.
+  function beacon(x,y,z,r,pulse,alpha){
+    const depth=.8-projection.depthRate*z;
+    function vertex(angle,radius,red,green,blue,a){
+      lines[used++]=2*(x+cos(angle)*radius)/width-1;
+      lines[used++]=1-2*(y+sin(angle)*radius)/height;
+      lines[used++]=depth;
+      lines[used++]=red;lines[used++]=green;lines[used++]=blue;
+      lines[used++]=a*alpha;lines[used++]=0;
+    }
+    function disc(radius,green,blue,power,edge){
+      for(let j=0;j<32;j++){
+        vertex(0,0,1,green,blue,power);
+        vertex(j*TAU/32,radius,1,green,blue,edge);
+        vertex((j+1)*TAU/32,radius,1,green,blue,edge);
+      }
+    }
+    disc(max(10,.78*r),.14,.21,.12+.55*pulse,0);
+    disc(max(4,.24*r),.22,.18,.42+.55*pulse,0);
+    disc(max(1.6,.055*r),.22+.44*pulse,.19+.18*pulse,.94,.94);
+    flushTracks(true);
+  }
+  function flushTracks(additive=false){
     if(!active||!used)return;
     gl.useProgram(trackProgram);gl.bindVertexArray(trackVAO);
     gl.bindBuffer(gl.ARRAY_BUFFER,trackBuffer);
     gl.bufferData(gl.ARRAY_BUFFER,lines.subarray(0,used),gl.STREAM_DRAW);
     gl.depthRange(.1,1);gl.depthMask(false);
     gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     gl.drawArrays(gl.TRIANGLES,0,used/8);used=0;
     gl.disable(gl.BLEND);gl.depthMask(true);
     gl.bindVertexArray(null);gl.useProgram(program);
@@ -538,7 +580,7 @@ const scene3D=(()=>{
     }
   }
   // Bloom is local to the probe. Work on a small, fixed-size crop instead
-  // of blurring the wallpaper, the stars or bright parts of the hull.
+  // of blurring the scene, the stars or bright parts of the hull.
   const mask=surface(256),spread=surface(256);
   function scoutGlow(){
     const {x,y,r,rotation,center,dim}=scout;
@@ -575,8 +617,15 @@ const scene3D=(()=>{
     if(active)target.drawImage(canvas,0,0,width,height);
     if(scout)scoutGlow();
   }
+  function wave(x,y,r,age){
+    if(!active)return;
+    gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    plasma(x,y,r,age,width,height);
+    gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.useProgram(program);
+  }
 
-  // Depth-buffered software renderer for WebGL-disabled wallpaper hosts.
+  // Depth-buffered software renderer used when WebGL is unavailable.
   const cpu=surface(1);
   let pixels,zbuf,lampPixels;
   function beginTile(x,y,side){
@@ -622,6 +671,8 @@ const scene3D=(()=>{
     }
   }
   function raster(id,x,y,r,m,light,dim,melt,transparency,depth,w){
+    const collapse=t-schedule.collapse;
+    const distortion=id==='sun'?.11*smooth(0,6,collapse)*(1-smooth(8.7,10,collapse)):0;
     const span=id==='hole'?6.2:id==='comet'?4.2:3.8;
     const tile=twins?.tile||beginTile(x,y,r*span);
     const {size,side}=tile,kPixel=size/side;
@@ -649,6 +700,11 @@ const scene3D=(()=>{
       for(let j=0;j<3;j++){
         const n=i+8*j;
         let a=mesh[n]*k,b=mesh[n+1]*k,c=mesh[n+2]*k;
+        if(distortion){
+          const bump=sin(5*a+4*b-7*c+collapse*1.18)*sin(4*a-5*b+3*c-collapse*.72);
+          const factor=1+distortion*(bump+.32*sin(a*17+t*1.74)*cos(b*13-t*2.2));
+          a*=factor;b*=factor;c*=factor;
+        }
         if(motion===-2||motion===-3||motion===-5){
           const r=motion===-2?mix(165,38,sand)/159:motion===-3?mix(15,155,sand)/173:mix(100.62,85.31,clamp(t/1320))/107;
           const factor=r/hypot(a,b,c);a*=factor;b*=factor;c*=factor;
@@ -671,6 +727,14 @@ const scene3D=(()=>{
       const type=mesh[i+6],shade=dim*255*(type===20?.72+.26*max(0,diffuse)+.08*sin(21*(mesh[i+2]-t*.69)):
         [1,2,5,6,7].includes(type)?1:.34+.79*max(0,diffuse));
       const cloud=type===3&&transparency>0;
+      let solar;
+      if(type===2){
+        const cell=.5+.24*sin(mesh[i]*16+t*.28)*cos(mesh[i+1]*13-t*.22)+.16*sin(mesh[i+2]*25+t*.31);
+        const age=smooth(600,1260,t),heat=collapse+(cell-.5)*2;
+        const white=smooth(6.25,8.95,heat),yellow=smooth(1.7,7,heat);
+        solar=[mix(.76+cell*.29,1,smooth(0,3,heat)),
+          mix(mix(.43+cell*.3,.04+cell*.16,age),1,yellow),mix(.07+.24*yellow,1,white)];
+      }
       const left=max(0,Math.ceil(min(...vx))),right=min(size-1,max(...vx));
       const top=max(0,Math.ceil(min(...vy))),bottom=min(size-1,max(...vy));
       for(let py=top;py<=bottom;py++)for(let px=left;px<=right;px++){
@@ -682,7 +746,7 @@ const scene3D=(()=>{
         if(lamps)lampPixels.data[off*4+3]=type===1?255:0;
         const over=cloud&&pixels.data[off*4+3]!==0;
         for(let j=0;j<3;j++){
-          const idx=off*4+j,value=mesh[i+3+j]*shade;
+          const idx=off*4+j,value=(solar?solar[j]:mesh[i+3+j])*shade;
           pixels.data[idx]=over?mix(value,pixels.data[idx],transparency):value;
         }
         pixels.data[off*4+3]=cloud&&!over?255*(1-transparency):255;
@@ -697,6 +761,6 @@ const scene3D=(()=>{
       mask.drawImage(cpu.canvas,edge,edge,crop,crop,0,0,256,256);
     }
   }
-  return {draw,begin,end,beginTwins,endTwins,basis,cameraBasis,rotate,pin,pickAt,track,flushTracks,
+  return {draw,begin,end,wave,beginTwins,endTwins,basis,cameraBasis,rotate,pin,pickAt,track,flushTracks,beacon,
     get picking(){return picking},get accelerated(){return active}};
 })();
