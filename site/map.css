@@ -55,11 +55,39 @@ i { width:1px; height:1.6rem; background:#dcedfa47; margin:0 .65rem }
 #detail,#print,#names,#receiver { transition:opacity .36s }
 #receiver { pointer-events:none; color:var(--orange) }
 #reticle { position:fixed; left:0; top:0; width:var(--diameter); height:var(--diameter);
-  fill:none; stroke:currentColor; stroke-width:1.6; filter:drop-shadow(0 1px 2px #000); color:var(--paper) }
+  fill:none; stroke:currentColor; stroke-width:3; color:#fff;
+  filter:drop-shadow(0 0 4px currentColor) drop-shadow(0 0 9px currentColor) drop-shadow(0 1px 2px #000) }
 #reticle>* { vector-effect:non-scaling-stroke }
-#reticle.tuned { color:var(--orange) }
-#tuner { position:fixed; left:50%; bottom:clamp(22px,4.65vh,90px); transform:translateX(-50%);
-  display:flex; flex-direction:column; align-items:center; gap:.15rem }
+#tuner,#signalHint { position:fixed; left:50%; bottom:clamp(22px,4.65vh,90px); transform:translateX(-50%) }
+#tuner { display:flex; flex-direction:column; align-items:center; gap:.15rem }
+#echo { position:absolute; left:0; top:0; width:56px; height:56px; border-radius:50%; pointer-events:none;
+  background:radial-gradient(circle,#fff 0 3%,#eddfff 5%,#c9a0ffad 12%,#b68aff54 36%,#b68aff00 72%) }
+#echo::after { content:""; position:absolute; inset:26%; border:1px solid #e2ceffb0; border-radius:50%;
+  box-shadow:0 0 12px #ae83ffaa,inset 0 0 8px #cea6ffaa }
+@media (prefers-reduced-motion:no-preference) {
+  #echo::after { animation:echoPulse 2.5s ease-out infinite }
+  @keyframes echoPulse { to { opacity:0; transform:scale(1.9) } }
+}
+#signalHint { color:#ecddff; font-size:.92rem; letter-spacing:.04em; white-space:nowrap;
+  gap:.65rem; padding:.4rem .95rem; border:1px solid #cdb5ff85; border-radius:2rem; background:#130e21ed }
+#signalHint:hover { border-color:#e1caff; box-shadow:0 0 1rem #ba86ff45 }
+#signalHint kbd { font:inherit; font-size:.8em; border:1px solid #c1a2e0a6; border-radius:.25em; padding:0 .36em }
+@media (pointer:coarse) { #signalHint kbd { display:none } }
+#discoveries { display:flex; align-items:center; gap:.9em; font-size:.8rem; text-shadow:0 1px 4px #000,0 0 8px #000 }
+#catalog h3 { border-top:1px solid #ffffff26; margin:1.15rem 0 .8rem; padding-top:1rem; font-size:.94rem }
+#signalList { display:grid; grid-template-columns:1fr 1fr; gap:.55rem; font-size:.86rem }
+body.hideMarks #discoveries,body.hideMarks #signalList,body.hideMarks #signalHeading { display:none }
+#options #resetDiscoveries { margin-top:.65rem; padding:.5rem .8rem }
+.voice { display:flex; align-items:center; gap:.42em; color:#b6c1ce; white-space:nowrap }
+.voice::before { content:""; width:.55em; height:.55em; border-radius:50%; border:1px solid; box-shadow:0 0 4px #000 }
+.voice.secret::before { border-radius:1px; transform:rotate(45deg) }
+.voice.found { color:#ffb870 }
+.voice.secret.found { color:#debeff }
+.voice.found::before { background:currentColor; box-shadow:0 0 6px currentColor }
+@media (max-width:1040px),(max-height:620px) {
+  #discoveries .voice span { display:none }
+  #discoveries { gap:1em }
+}
 #waveform { position:static; display:block; width:clamp(10rem,19vw,16rem); height:2.8rem;
   filter:drop-shadow(0 0 5px #f877232e) drop-shadow(0 1px 2px #000) }
 #identified { min-height:1.5em; font-size:.94rem; color:var(--paper); white-space:nowrap;
@@ -71,7 +99,7 @@ i { width:1px; height:1.6rem; background:#dcedfa47; margin:0 .65rem }
 #ensemble svg { width:1.14rem; height:1.14rem }
 #ensemble:enabled:hover,#ensemble[aria-pressed=true] { background:var(--orange);color:#10151e }
 #ensemble:disabled { cursor:default }
-#hud:has(#receiver:not([hidden])) ~ #toast { bottom:calc(5% + 5.7rem) }
+#hud:has(#receiver:not([hidden]),#signalHint:not([hidden])) ~ #toast { bottom:calc(5% + 7rem) }
 #hud.asleep>*,#hud.asleep~#detail,#hud.asleep~#print,#hud.asleep~#toast,#space.quiet #names {
   opacity:0; pointer-events:none
 }
@@ -280,7 +308,7 @@ body.turned {
 .turned #detail h2 { font-size:1.5rem }
 .turned #print { top:calc(4vw + 3.6rem) }
 .turned #toast { max-width:75%;bottom:6% }
-.turned #tuner { bottom:clamp(10px,4.65vw,32px) }
+.turned #tuner,.turned #signalHint { bottom:clamp(10px,4.65vw,32px) }
 @media(max-width:860px) {
   #ensemble { font-size:.88rem; min-height:2.15rem; padding:0 .75rem }
   #identified { font-size:.84rem }
@@ -290,8 +318,8 @@ body.turned {
   nav { gap:.5rem }
 }
 @media(max-width:450px) and (orientation:landscape), (max-height:500px) and (orientation:portrait), (min-width:681px) and (max-width:760px) and (min-height:521px) {
-  #tuner,.turned #tuner { bottom:calc(clamp(22px,4.65vh,90px) + 3.7rem) }
-  #hud:has(#receiver:not([hidden])) ~ #toast { bottom:calc(5% + 9rem) }
+  #tuner,.turned #tuner,#signalHint,.turned #signalHint { bottom:calc(clamp(22px,4.65vh,90px) + 3.7rem) }
+  #hud:has(#receiver:not([hidden]),#signalHint:not([hidden])) ~ #toast { bottom:calc(5% + 10rem) }
 }
 @media (max-width:560px) and (orientation:landscape), (max-height:560px) and (orientation:portrait) {
   /* Keep the full track title beside the logo on short phone screens. */

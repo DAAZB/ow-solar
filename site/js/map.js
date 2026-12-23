@@ -1,10 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const screenMap=$('scene'),ctx=screenMap.getContext('2d');
-const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:true,level:30,scopeLevel:30,light:80 };
+const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:true,hideMarks:false,level:30,scopeLevel:30,light:80 };
 const sim={ t:0, speed:1, paused:matchMedia('(prefers-reduced-motion: reduce)').matches, moon:3,
   inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, skipped:false };
-const view={ yaw:0,pitch:0,z:1,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0 };
+const homeView={ yaw:0,pitch:0,z:1,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0 };
+const view={...homeView};
 const goal={...view};
 let W,H,dpr,unit,elevation,tilt,depthCos,vertical,turned,base,originX,originY,scale,blend=0;
 let bodies=[],byId={};
@@ -19,7 +20,7 @@ const bodiesInfo={
     'Dunes cover one twin and canyons cut through the other. Come back in a few minutes. What’s changed?'],
   timber:['木炉星','Timber Hearth','松林和间歇泉环绕着陨石坑里的小村庄。天文台上方，发射台伸出树梢。这里是哈斯人的家园。',
     'Pines and geysers surround a village in a crater. Above the observatory, a launch pad rises past the treetops. This is home.'],
-  rock:['废岩星','The Attlerock','木炉星的灰色卫星。埃斯克守着北极附近的哨站，偶尔能从这里听见其他旅行家的乐声。',
+  rock:['废岩星','The Attlerock','木炉星的灰色卫星。埃斯科守着北极附近的哨站，偶尔能从这里听见其他旅行家的乐声。',
     'Esker keeps watch near the north pole of Timber Hearth’s gray moon. Sometimes you can hear the other travelers playing.'],
   brittle:['碎空星','Brittle Hollow','脚下的岩层不时传来闷响。透过深深的裂缝，能望见几座倒悬的建筑。',
     'The rock rumbles beneath your feet. Through deep cracks you can see buildings hanging upside down.'],
@@ -355,7 +356,8 @@ function layout(){
   const s=project(radial*sin(strangerYaw),radial*cos(strangerYaw),dist*strangerTilt);
   const front=s.depth>0;
   const sr=bodySize('stranger',sim.inside?50:34);
-  if((front&&hypot(s.x,s.y)<sunRadius+sr)||sim.focus==='stranger'){
+  // A close-up can rotate the whole system after this projection.
+  if((front&&hypot(s.x,s.y)<sunRadius+sr)||sim.focus||blend){
     const b=add('stranger',s,sr,'#9ef0cb',s.depth);
     b.cloaked=!sim.inside;
   }
@@ -393,7 +395,7 @@ function positionCamera(){
   // rotation then moves the sky and the system around the very same pivot.
   if(anchor&&tracked?.id===anchor.id){
     const a=tracked.original||tracked,b=anchor.original||anchor;
-    const k=unit*(view.z-(follow?0:1));
+    const k=unit*(view.z-(follow?0:goal.z));
     view.dx+=(a.x-b.x)*k;view.dy+=(a.y-b.y)*k;view.dz+=(a.depth-b.depth)*k;
   }
   if(follow) {
@@ -430,6 +432,10 @@ function positionCamera(){
   for(const p of Object.values(byId)){
     Object.assign(p,screenPoint(p));
     if(p.station)Object.assign(p.station,screenPoint({...p.station,r:p.r}));
+  }
+  const s=byId.stranger,sun=byId.sun;
+  if(s?.cloaked){
+    s.visible=s.visible&&s.depth>sun.depth&&sun.visible&&hypot(s.sx-sun.sx,s.sy-sun.sy)<s.sr+sun.sr;
   }
 }
 function path(c,x,y,rx,ry,color,width,dash=[]){
@@ -535,18 +541,28 @@ function tail(c,b){
   c.restore();
   halo(c,0,0,b.r*2.47,b.color,.24*abs(facing));
 }
+// Put all four brackets on the plane through the candidate's centre.
+// The orbit renderer tests each segment against the actual mesh depths.
+function drawHover(){
+  const b=byId[sim.hover];
+  if(sim.quiet||!b?.visible||groupId(sim.hover)===groupId(sim.focus))return;
+  const d=(b.extent||b.r)*scale/b.w+9,z=(originDepth+b.depth*scale)/b.w;
+  const steps=clamp(Math.ceil(d*.08),6,96);
+  for(let i=0;i<4;i++){
+    const a=TAU*(i+.5)/4-.24;
+    let prev;
+    for(let j=0;j<=steps;j++){
+      const angle=a+.48*j/steps;
+      const p={x:b.sx+d*cos(angle),y:b.sy+d*sin(angle),z};
+      if(prev)scene3D.track(prev,p,'#ffba73',1.65,1,0,0,hypot(p.x-prev.x,p.y-prev.y));
+      prev=p;
+    }
+  }
+  scene3D.flushTracks();
+}
 function drawBody(c,b){
   const {id,r}=b;
   c.save();
-  if(!sim.quiet&&groupId(sim.hover)===id&&groupId(sim.focus)!==id){
-    const target=byId[sim.hover];
-    const d=(target.extent||target.r)*scale/target.w+9;
-    c.lineWidth=1.65;c.strokeStyle='#ffba73';
-    for(let i=0;i<4;i++){
-      const a=TAU*(i+.5)/4;
-      c.beginPath();c.arc(target.sx,target.sy,d,a-.24,a+.24);c.stroke();
-    }
-  }
   c.translate(b.sx,b.sy);c.scale(scale/b.w,scale/b.w);
   if(id==='sun')supernova.corona(c,r);
   if(id==='comet')tail(c,b);
@@ -709,8 +725,10 @@ function twinOrder(pair){
   return ashOnTop?[pair.ash,pair.ember]:[pair.ember,pair.ash];
 }
 function hit(x,y,precise=false){
-  const s=byId.stranger,sun=byId.sun;
-  if(s?.cloaked&&s.visible&&sun.visible&&hypot(x-s.sx,y-s.sy)<=s.sr&&hypot(x-sun.sx,y-sun.sy)<=sun.sr)return 'stranger';
+  // The shadow is drawn over the Sun in 2D, so the mesh picker only
+  // knows about the Sun. Give even a partial eclipse a usable hit area.
+  const s=byId.stranger;
+  if(s?.cloaked&&s.visible&&hypot(x-s.sx,y-s.sy)<=max(18,s.sr+7))return 'stranger';
   const ordered=sceneObjects();
   const exact=precise&&sim.focus&&scene3D.accelerated;
   if(exact){
@@ -751,13 +769,13 @@ function sceneObjects(){
     return b.sx+margin>=0&&b.sy+margin>=0&&b.sx-margin<=W&&b.sy-margin<=H;
   });
 }
-function drawMeshes(ordered){
-  scene3D.begin(ctx,W,H,dpr,sim.t,focusRotation,lens);
+function drawMeshes(ordered,c=ctx){
+  scene3D.begin(c,W,H,dpr,sim.t,focusRotation,lens);
   for(const b of ordered){
     if(options.focusFront&&b.id===sim.focus)scene3D.pin();
     drawModel(b,b.brightness??1);
     // Software tiles are painted back to front, including the locator.
-    if(b.id==='deep'&&!scene3D.accelerated&&!scene3D.picking)navigationLight(ctx,b);
+    if(b.id==='deep'&&!scene3D.accelerated&&!scene3D.picking)navigationLight(c,b);
   }
 }
 function draw(t){
@@ -769,6 +787,9 @@ function draw(t){
     drawPassage(c,t);
     return;
   }
+  drawSystem(c,t);
+}
+function drawSystem(c,t){
   const skyBasis=scene3D.basis(-view.yaw,elevation,vertical?-Math.PI/2:0);
   sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis),lens.cx,lens.cy,mix(.42*max(W,H),lens.focal,blend));
   sky.twinkle(c,t,options.light/100);
@@ -785,15 +806,28 @@ function draw(t){
   }
   c.restore();
   focusAxes.length=0;
-  drawMeshes(ordered);
-  if(!sim.inside&&!sim.inspectScout)drawTracks();
+  // Accelerated hosts: put the 2D halo and ejecta under the mesh pass so
+  // every veil/dust sprite is depth-occluded per pixel by the bodies.
+  if(scene3D.accelerated&&!sim.inside&&!sim.inspectScout){
+    // The Nomai probe's purple glow is a 2D layer too; keep it under the
+    // mesh pass so a body in front properly hides it.
+    if(t<45){
+      c.save();c.globalAlpha=byId.probe.brightness||0;launchLight(c,byId.probe);c.restore();
+    }
+    supernova.burst(c);
+  }
+  drawMeshes(ordered,c);
+  if(!sim.inside&&!sim.inspectScout){
+    drawTracks();
+    drawHover();
+  }
   if(scene3D.accelerated&&byId.deep.frame)navigationLight(c,byId.deep);
   if(!sim.inside&&!sim.inspectScout)supernova.plasma();
   scene3D.end();
   if(!sim.inside&&!sim.inspectScout){
     c.save();
     c.globalAlpha=byId.probe.brightness||0;
-    if(t<45)launchLight(c,byId.probe);
+    if(!scene3D.accelerated&&t<45)launchLight(c,byId.probe);
     c.globalAlpha=byId.brittle.brightness||0;impacts(c);
     c.restore();
     c.save();c.globalAlpha=byId.white.brightness||0;whiteFlash(c,byId.white);c.restore();
@@ -801,7 +835,7 @@ function draw(t){
   drawAxes(c);
   if(!sim.quiet&&sim.followTower)markTower(c);
   const s=byId.stranger;
-  if(s?.cloaked&&s.visible&&byId.sun.visible){
+  if(s?.cloaked&&s.visible){
     c.save();c.beginPath();c.arc(byId.sun.sx,byId.sun.sy,byId.sun.sr,0,TAU);c.clip();
     circle(c,s.sx,s.sy,s.sr,'#010305');c.restore();
   }
@@ -811,6 +845,8 @@ function draw(t){
     c.fillStyle='#000';c.fillRect(0,0,W,H);c.restore();
   }
   drawNames(c);
-  if(!sim.inside&&!sim.inspectScout)supernova.burst(c);
+  // Software hosts rasterize meshes directly onto this canvas, so their
+  // burst stays above and keeps its analytic front-body clip.
+  if(!scene3D.accelerated&&!sim.inside&&!sim.inspectScout)supernova.burst(c);
   if(t>schedule.whiteout-4)drawPassage(c,t);
 }

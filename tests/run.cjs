@@ -5,7 +5,7 @@
 // - serves site/ from a tiny static HTTP server on an ephemeral loopback port
 // - launches headless Chromium (bundled, PLAYWRIGHT_CHANNEL or msedge/chrome fallbacks)
 // - runs the regression sections in order and prints a PASS/FAIL summary
-// - `--smoke` runs only the CI smoke set (A, B, I, K); default is the full A–O suite
+// - `--smoke` runs only the CI smoke set (A, B, I, K); default is the full A–R suite
 // - exits non-zero on failure and always closes the browser and server
 // - never writes screenshots or report artifacts
 
@@ -228,7 +228,7 @@ async function resetState(page, options = {}) {
     holdPhoto(false);
     for (const [key, value] of Object.entries({
       language: 'zh-CN', labels: true, orbits: true, poles: false, focusFront: false, realScale: false,
-      orbitFocus: true, inverted: true, autoHide: false, light: 80, level: 30, scopeLevel: 30,
+      orbitFocus: true, inverted: true, autoHide: false, hideMarks: false, light: 80, level: 30, scopeLevel: 30,
     })) setOption(key, value);
     const range = $('cloudRange');
     range.value = '0';
@@ -498,14 +498,20 @@ async function main() {
       }, HARD_TIMEOUT_MS);
       if (typeof hardTimer.unref === 'function') hardTimer.unref();
       const base = serverInfo.base;
-      console.log('测试范围: ' + (SMOKE ? '精简 smoke（A、B、I、K）' : '完整（A–O）'));
+      console.log('测试范围: ' + (ONLY.length ? '仅 ' + ONLY.join('、') + '（OW_ONLY）' : SMOKE ? '精简 smoke（A、B、I、K）' : '完整（A–R）'));
 
       const local = await openPage(browser);
       try {
         const page = local.page;
         const state = local.state;
 
-        if (enabled('A')) await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、16 脚本顺序、无桌面宿主残留与 74b2290 默认值', async () => {
+        // OW_ONLY subsets such as F,H,J still need the shared local page loaded.
+        if (!enabled('A')) {
+          await page.goto(base + '/', { waitUntil: 'load' });
+          await ready(page);
+        }
+
+        if (enabled('A')) await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、16 脚本顺序、无桌面宿主残留与 75726c3/bc7e3cd 默认值与发现标记 DOM', async () => {
           await page.goto(base + '/', { waitUntil: 'load' });
           await ready(page);
           assert.equal(await page.evaluate(() => typeof proxyData), 'object');
@@ -531,15 +537,38 @@ async function main() {
             receiverHidden: $('receiver').hidden, identified: $('identified').textContent,
             waveform: $('waveform').tagName + ':' + $('waveform').width + 'x' + $('waveform').height,
             ensembleText: $('ensemble').querySelector('span').textContent,
+            hideMarks: options.hideMarks, hideMarksChecked: $('hideMarks').checked,
+            hideMarksOption: 'hideMarks' in options, ensembleHidden: $('ensemble').hidden,
+            signalCount: document.querySelectorAll('#signal').length,
+            signalHintHidden: $('signalHint').hidden,
+            signalHintText: $('signalHint').querySelector('span').textContent,
+            echoHidden: $('echo').hidden,
+            discoveries: $('discoveries').children.length,
+            signalList: $('signalList').children.length,
+            secretMarks: $('discoveries').querySelectorAll('.voice.secret').length,
+            foundMarks: $('signalList').querySelectorAll('.voice.found').length,
+            reticleCircle: !!$('reticle').querySelector('circle'),
+            reticleColor: getComputedStyle($('reticle')).color,
+            resetDiscoveries: !!$('resetDiscoveries'),
+            notice: !!$('notice'),
+            overviewMode: typeof homeView === 'object' && typeof overview === 'object',
           })), {
             language: 'zh-CN', htmlLang: 'zh-CN', picker: 'zh-CN', poles: false, polesChecked: false,
             focusFront: false, focusFrontChecked: false, autoHide: true, autoHideChecked: true,
             level: 30, scopeLevel: 30, scopeLevelValue: '30', soundOn: true, soundPressed: 'true',
             soundLabel: '关闭所有声音', scopePressed: 'false', ensemblePressed: 'false', receiverHidden: true,
             identified: '', waveform: 'CANVAS:512x96', ensembleText: 'Travelers',
+            hideMarks: false, hideMarksChecked: false, hideMarksOption: true, ensembleHidden: true,
+            signalCount: 0, signalHintHidden: true, signalHintText: '未识别的信号', echoHidden: true,
+            discoveries: 7, signalList: 7, secretMarks: 2, foundMarks: 0,
+            reticleCircle: true, reticleColor: 'rgb(255, 255, 255)', resetDiscoveries: true,
+            notice: true, overviewMode: true,
           });
           assert.equal(await page.evaluate(() => $('scope').closest('nav') !== null && $('ensemble').closest('nav') !== null &&
-            $('scopeHelp').hidden && $('scope').getAttribute('aria-keyshortcuts') === 'S'), true);
+            $('scopeHelp').hidden && $('scope').getAttribute('aria-keyshortcuts') === 'S' &&
+            $('discoveries').children[0].dataset.id === 'ember' && $('discoveries').children[6].dataset.id === 'stranger' &&
+            $('discoveries').children[6].classList.contains('secret') && $('discoveries').children[0].textContent === '切特' &&
+            $('discoveries').children[5].textContent === '???' && $('signalList').children[0].textContent === '切特'), true);
           assert.deepEqual(await page.evaluate(() => [...document.scripts].map(script => script.getAttribute('src'))), SCRIPT_ORDER);
           assert.equal(await page.evaluate(() => Object.keys(bodiesInfo).every(id => bodiesInfo[id].length === 4 && bodiesInfo[id][1] && bodiesInfo[id][3])), true);
           assert.equal(await page.evaluate(() => twinInfo.ash.length === 4 && twinInfo.ember.length === 4 && anomaly.length === 4 && scoutInfo.length === 4), true);
@@ -698,13 +727,17 @@ async function main() {
           assert(glow.every(n => n > 25), 'WebGL 探测器缺少紫色光晕: ' + JSON.stringify(glow));
         });
 
-        if (enabled('F')) await step('F. 陌生者号：靠近、环内切换与重置', async () => {
+        if (enabled('F')) await step('F. 陌生者号：阴影/索引聚焦、靠近、环内切换与重置（#signal 已删除）', async () => {
           await resetState(page, { t: 0, settle: false });
-          await page.click('#settings');
-          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
-          await page.click('#signal');
-          await page.waitForFunction(() => sim.focus === 'stranger' && $('options').hidden === true &&
-            !$('approach').hidden && $('detail').hidden === false, null, { timeout: 30000 });
+          assert.equal(await page.locator('#signal').count(), 0, '#signal 按钮应已删除');
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          await page.click('#entries [data-id="stranger"]');
+          await page.waitForFunction(() => sim.focus === 'stranger' && $('detail').hidden === false &&
+            !$('approach').hidden && $('catalog').hidden === true, null, { timeout: 30000 });
+          await page.waitForFunction(() => !!frozenKey && frozenKey.split('|')[2] === 'stranger', null, { timeout: 30000 });
+          // The eclipse sits on the Sun's map position (the old direct-button check).
+          assert.equal(await page.evaluate(() => Math.hypot(byId.stranger.x, byId.stranger.y) < 1), true, '遮挡异常应落在太阳位置');
           assert.equal(await page.evaluate(() => sim.inside), false);
           assert.equal(await page.evaluate(() => sim.interior), false);
           assert.equal(await page.evaluate(() => $('interior').hidden), true);
@@ -850,7 +883,7 @@ async function main() {
           assert.equal(await page.getAttribute('#sound', 'aria-label'), '关闭所有声音');
           await page.mouse.click(6, 6);
           await page.waitForFunction(() => soundOn && typeof audio !== 'undefined' && audio && audio.state === 'running', null, { timeout: 30000 });
-          await page.waitForFunction(() => master.gain.value > .99 && ambience.gain.value > .1, null, { timeout: 30000 });
+          await page.waitForFunction(() => master.gain.value > .99 && ambience.gain.value > .018, null, { timeout: 30000 });
           await page.click('#sound');
           await page.waitForFunction(() => !soundOn && $('sound').getAttribute('aria-pressed') === 'false' &&
             $('sound').getAttribute('aria-label') === '开启所有声音' && master.gain.value === 0 &&
@@ -1255,7 +1288,7 @@ async function main() {
           await page.goto(base + '/', { waitUntil: 'load' });
           await ready(page);
 
-          if (enabled('L')) await step('L. 信号镜与 Travelers 五人合奏：音频与声源、识别、环境音 ducking、6% 缩放远距五声部、键盘 S、聚焦、语言、隐藏界面', async () => {
+          if (enabled('L')) await step('L. 信号镜与 Travelers：圆环三色准星、按距离独立发声与五位发现门槛、识别与隐藏声部、环境音 0.02 ducking、缩放后左键旋转与 Shift 平移、键盘 S/聚焦/语言/隐藏界面', async () => {
             await resetState(page, { t: 0, moon: 3 });
             await page.evaluate(() => setOption('realScale', true));
             await page.evaluate(() => {
@@ -1281,7 +1314,12 @@ async function main() {
             });
             await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
             const point = id => page.evaluate(id => { const { sx, sy } = byId[id]; return turned ? [H - sy, sx] : [sx, sy]; }, id);
-            const solo = i => page.waitForFunction(i => stems.slice(-7).every(({ level }, j) => j === i ? level.value > .99 : level.value < .001), i, { timeout: 30000 });
+            // Any source inside the reticle sounds; the leading body wins recognition.
+            const solo = i => page.waitForFunction(i => {
+              const level = stems.slice(-7).map(s => s.level.value);
+              if (i < 0) return level.every(v => v < .001);
+              return level[i] > .45 && level[i] >= Math.max(...level) - .002;
+            }, i, { timeout: 30000 });
             const five = () => page.waitForFunction(() => stems.slice(-7).every(({ level }, i) => i < 5 ? level.value > .07 : level.value < .001), null, { timeout: 30000 });
             const dragAcrossPole = async () => {
               const start = await overviewBlankPoint(page);
@@ -1297,55 +1335,59 @@ async function main() {
             await page.waitForFunction(() => !!frozenKey && !view.pitch, null, { timeout: 30000 });
             assert(await page.evaluate(() => soundOn && !signalscope.active && master.gain.value === 1 && peak() > .001));
             await page.evaluate(() => setOption('level', 0));
-            assert(await page.isVisible('nav #ensemble'));
-            await page.click('#ensemble');
-            await page.waitForFunction(() => stems.length === 7 && audio.state === 'running', null, { timeout: 300000 });
-            await five();
-            await page.waitForFunction(() => peak() > .002 && backgroundBus.gain.value === 0, null, { timeout: 30000 });
+            assert.equal(await page.isHidden('nav #ensemble'), true, '未发现五位探险家前 #ensemble 应隐藏');
             assert(await page.evaluate(() => !signalscope.active && $('receiver').hidden && soundOn && !sim.focus &&
               !localStorage.getItem('outerwilds.signalscope.discoveries')));
             await page.click('#scope');
-            await page.click('#scope');
-            assert.equal(await page.getAttribute('#ensemble', 'aria-pressed'), 'true');
-            await five();
-            await page.click('#scope');
-            await page.click('#ensemble');
-            await page.waitForFunction(() => stems.length === 7 && audio.state === 'running', null, { timeout: 30000 });
+            await page.waitForFunction(() => stems.length === 7 && audio.state === 'running', null, { timeout: 300000 });
             assert(await page.evaluate(() => starts.length === 7 && new Set(starts).size === 1 &&
               new Set(stems.map(s => s.source.buffer)).size === 7 &&
               stems.every(s => s.source.loop && s.source.buffer.duration === stems[0].source.buffer.duration &&
                 Math.abs(s.source.buffer.duration - 64 * 60 / 92) < .00005)));
-            assert(await page.isVisible('#ensemble'));
+            assert.equal(await page.isHidden('#ensemble'), true);
             assert.equal(await page.textContent('#ensemble span'), 'Travelers');
             assert(await page.evaluate(() => $('waveform').nextElementSibling === $('identified') &&
-              $('ensemble').getBoundingClientRect().bottom < H * .2));
+              $('discoveries').children.length === 7));
             assert.equal(await page.getAttribute('#sound', 'aria-pressed'), 'true');
             for (const [i, id] of ['ember', 'rock', 'brittle', 'giant', 'dark'].entries()) {
               const pos = await point(id);
               await page.mouse.move(...pos);
               await solo(i);
-              assert.equal(await page.textContent('#identified'), '已识别的信号：' + ['切特', '埃斯克', '瑞拜克', '加布罗', '费尔德斯巴'][i]);
+              assert.equal(await page.isVisible('#ensemble'), i === 4, '第五位探险家发现后才显示 Travelers 按钮');
+              assert.equal(await page.textContent('#identified'), '已识别的信号：' + ['切特', '埃斯科', '瑞拜克', '加布罗', '费尔德斯巴'][i]);
               assert(await page.evaluate(() => {
                 const r = $('reticle').getBoundingClientRect();
-                return !sim.focus && !$('reticle').querySelector('circle') &&
+                return !sim.focus && !!$('reticle').querySelector('circle') &&
                   hypot(r.left + r.width / 2 - pointer.x, r.top + r.height / 2 - pointer.y) < 1;
               }));
               await page.waitForTimeout(440);
               await page.waitForFunction(() => peak() > .002, null, { timeout: 30000 });
+              assert.equal(await page.evaluate(() => getComputedStyle($('reticle')).color), 'rgb(128, 254, 166)');
+              if (id === 'rock') assert(await page.evaluate(() => stems.slice(-7)[4].level.value > .2), '月球与相邻天体应可同时发声');
             }
+            // Overlapping reception areas: full close, but a 55px offset from
+            // Feldspar's centre is mid-strength and the ring shows a mid colour.
             const [x, y] = await point('dark');
             await page.mouse.move(x - 55, y);
             await page.waitForFunction(() => stems[4].level.value > .15 && stems[4].level.value < .85, null, { timeout: 30000 });
             assert.equal(await page.textContent('#identified'), '');
-            for (const id of ['sun', 'ash', 'timber', 'lantern', 'probe']) {
+            const midway = await page.evaluate(() => getComputedStyle($('reticle')).color);
+            assert(midway !== 'rgb(255, 255, 255)' && midway !== 'rgb(128, 254, 166)', '半强度准星应为中间色: ' + midway);
+            // Timber Hearth's bramble seed shares Feldspar's harmonica (source timber → dark).
+            await page.mouse.move(...await point('timber'));
+            await page.waitForFunction(() => $('identified').textContent.endsWith('费尔德斯巴'), null, { timeout: 30000 });
+            await solo(4);
+            assert.equal(await page.textContent('#identified'), '已识别的信号：费尔德斯巴');
+            for (const id of ['sun', 'ash', 'lantern', 'probe']) {
               await page.mouse.move(...await point(id));
               await solo(-1);
               assert(await page.evaluate(() => !sim.focus));
             }
             await page.mouse.click(6, 6);
             await page.waitForFunction(() => peak() < .0001, null, { timeout: 30000 });
+            assert.equal(await page.evaluate(() => getComputedStyle($('reticle')).color), 'rgb(255, 255, 255)');
             await page.evaluate(() => setOption('level', 30));
-            const normal = .125;
+            const normal = .02;
             await page.waitForFunction(n => ambience.gain.value > n * .95 && backgroundBus.gain.value > .29 && peak() > .001, normal, { timeout: 30000 });
             await page.mouse.move(x, y);
             await page.waitForFunction(n => ambience.gain.value < n * .28, normal, { timeout: 30000 });
@@ -1353,8 +1395,9 @@ async function main() {
             await page.waitForFunction(n => ambience.gain.value > n * .45 && ambience.gain.value < n * .9, normal, { timeout: 30000 });
             await page.mouse.move(6, 6);
             await page.waitForFunction(n => ambience.gain.value > n * .95, normal, { timeout: 30000 });
+            // Five discoveries unlock the ensemble; the bank only contains discovered voices.
             await page.click('#ensemble');
-            await five();
+            await page.waitForFunction(() => stems.length === 12 && stems[9].level.value > .27, null, { timeout: 30000 });
             await page.waitForFunction(n => ambience.gain.value < n * .28, normal, { timeout: 30000 });
             await page.evaluate(() => setOption('scopeLevel', 0));
             await page.waitForFunction(n => ambience.gain.value > n * .95 && musicBus.gain.value === 0 && peak() > .001, normal, { timeout: 30000 });
@@ -1366,8 +1409,9 @@ async function main() {
             assert(await page.evaluate(() => !soundOn && audio.state === 'suspended' && peak() === 0));
             await page.click('#sound');
             await page.waitForFunction(() => soundOn && audio.state === 'running' && peak() > .001, null, { timeout: 30000 });
-            await five();
+            assert.equal(await page.getAttribute('#ensemble', 'aria-pressed'), 'true');
             await page.click('#ensemble');
+            await page.waitForFunction(() => stems.length === 19, null, { timeout: 30000 });
             await page.mouse.move(720, 420);
             for (let i = 0; i < 14; i++) await page.mouse.wheel(0, 120);
             await page.waitForFunction(() => view.z < .07 && !sim.focus, null, { timeout: 30000 });
@@ -1386,10 +1430,23 @@ async function main() {
             await page.waitForFunction(() => !!frozenKey && !view.pitch, null, { timeout: 30000 });
             await page.click('#in');
             await page.waitForFunction(() => !!frozenKey && view.z > 1.08, null, { timeout: 30000 });
-            await page.mouse.move(1030, 590);
+            // Zoomed in, an unmodified left drag still rotates (no implicit pan).
+            const rotateStart = await overviewBlankPoint(page);
+            await page.mouse.move(rotateStart.x, rotateStart.y);
             await page.mouse.down();
-            await page.mouse.move(1090, 610);
+            await page.mouse.move(rotateStart.x + 60, rotateStart.y + 20);
             await page.mouse.up();
+            await page.waitForFunction(() => !!frozenKey && Math.abs(view.yaw) > .05 && view.dx === 0 && view.dy === 0, null, { timeout: 30000 });
+            assert(await page.evaluate(() => !sim.focus && Math.abs(goal.yaw + .36) < .001 && Math.abs(goal.pitch - .12) < .001), '放大后左键拖动应旋转视角');
+            await page.evaluate(() => { goal.yaw = goal.pitch = view.yaw = view.pitch = 0; frozenKey = ''; });
+            await page.waitForFunction(() => !!frozenKey && view.yaw === 0 && view.pitch === 0, null, { timeout: 30000 });
+            // Shift-drag is the explicit pan gesture at any zoom level.
+            await page.keyboard.down('Shift');
+            await page.mouse.move(rotateStart.x, rotateStart.y);
+            await page.mouse.down();
+            await page.mouse.move(rotateStart.x + 60, rotateStart.y + 20);
+            await page.mouse.up();
+            await page.keyboard.up('Shift');
             await page.waitForFunction(() => !!frozenKey && view.dx === 60 && view.dy === 20, null, { timeout: 30000 });
             assert(await page.evaluate(() => !view.pitch && !view.yaw && !sim.focus));
             await page.keyboard.press('Escape');
@@ -1423,15 +1480,19 @@ async function main() {
             assert(await page.evaluate(() => sim.focus === 'dark' && peak() > .002));
             await page.keyboard.press('h');
             await page.evaluate(() => { sim.t = 770; setOption('language', 'en'); setOption('realScale', false); });
-            await page.waitForFunction(() => !!frozenKey && $('identified').textContent === 'Identified signal: Feldspar', null, { timeout: 30000 });
+            await page.waitForFunction(() => !!frozenKey && sim.t === 770 && view.z === goal.z, null, { timeout: 30000 });
+            await page.mouse.move(...await point('dark'));
+            await page.waitForFunction(() => $('identified').textContent.endsWith('Feldspar'), null, { timeout: 30000 });
+            await solo(4);
             assert.equal(await page.textContent('#identified'), 'Identified signal: Feldspar');
-            assert(await page.evaluate(() => stems.length === 7 && sim.paused && sim.t === 770));
+            assert(await page.evaluate(() => stems.length === 19 && sim.paused && sim.t === 770));
             await page.mouse.click(6, 6);
             await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
             await solo(-1);
             await page.locator('#names [data-id="dark"]').click();
-            await solo(4);
             await page.waitForFunction(() => sim.focus === 'dark' && !!frozenKey, null, { timeout: 30000 });
+            await page.mouse.move(...await point('dark'));
+            await solo(4);
             await page.setViewportSize({ width: 390, height: 844 });
             await page.waitForFunction(() => turned === true && W === 844 && H === 390, null, { timeout: 30000 });
             await page.setViewportSize({ width: 568, height: 320 });
@@ -1494,13 +1555,19 @@ async function main() {
             expectRequested(state, LOCAL_ASSETS);
           });
 
-          if (enabled('M')) await step('M. 隐藏信号、发现持久化与七人 encore：量子卫星照片/眨眼第六位置钢琴、陌生者号/靠近后弦声、两种发现顺序、localStorage、七声部、手机布局', async () => {
+          if (enabled('M')) await step('M. 隐藏信号、发现持久化与七人 encore：量子卫星照片/眨眼、#echo/#signalHint 引导、陌生者号、两种发现顺序、合奏编排 cues、发现门槛、localStorage、七声部与手机布局', async () => {
             await page.addInitScript(() => {
               window.stems = [];
               const connect = AudioNode.prototype.connect;
               AudioNode.prototype.connect = function (node, ...rest) {
                 if (this instanceof AudioBufferSourceNode) stems.push({ source: this, gain: node.gain });
                 return connect.call(this, node, ...rest);
+              };
+              const start = AudioBufferSourceNode.prototype.start;
+              AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+                const stem = stems.find(s => s.source === this);
+                if (stem) Object.assign(stem, { when, offset, duration });
+                start.apply(this, arguments);
               };
             });
             await page.evaluate(() => localStorage.removeItem('outerwilds.signalscope.discoveries'));
@@ -1537,6 +1604,8 @@ async function main() {
             };
             await openScope();
             assert.equal(await title(), 'Travelers');
+            assert(await page.isHidden('#ensemble'));
+            await page.click('#scope');
             const q = await point('quantum');
             await page.evaluate(() => { holdPhoto(true); blink(); });
             await page.waitForTimeout(500);
@@ -1544,50 +1613,64 @@ async function main() {
             await page.click('#print');
             await blinkTo(true);
             assert(await page.evaluate(() => !byId.quantum && signalscope.available('sixth')));
+            await page.waitForSelector('#signalHint');
+            assert.equal(await page.textContent('#signalHint span'), '未识别的信号');
+            const glow = await page.locator('#echo').boundingBox();
+            assert(Math.hypot(glow.x + glow.width / 2 - q[0], glow.y + glow.height / 2 - q[1]) < 1, '#echo 应位于第六位置');
+            await page.click('#signalHint');
+            await page.waitForFunction(() => stems.length === 14 && $('signalHint').hidden, null, { timeout: 300000 });
             await page.mouse.move(...q);
             await found('sixth');
-            await page.waitForFunction(() => !sim.focus && stems.slice(-7)[5].gain.value > .4, null, { timeout: 30000 });
-            assert.equal(await page.textContent('#identified'), '已识别的信号：索莱内姆');
+            await page.waitForFunction(() => !sim.focus && $('echo').hidden && stems[12].gain.value > .4, null, { timeout: 30000 });
+            assert.equal(await page.textContent('#identified'), '已识别的信号：所莱内姆');
             assert.equal(await title(), 'Travelers');
             await blinkTo(false);
-            await page.waitForFunction(() => stems.slice(-7)[5].gain.value < .001, null, { timeout: 30000 });
+            await page.waitForFunction(() => stems[12].gain.value < .001, null, { timeout: 30000 });
             await choose('stranger');
-            await page.waitForFunction(() => !!frozenKey && stems.slice(-7)[6].gain.value > .16, null, { timeout: 30000 });
-            assert(await page.evaluate(() => stems.slice(-7)[6].gain.value < .19 && localStorage.getItem('outerwilds.signalscope.discoveries') === 'sixth'));
+            await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey, null, { timeout: 30000 });
+            await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
+            await page.waitForFunction(() => stems[13].gain.value > .16, null, { timeout: 30000 });
+            assert(await page.evaluate(() => stems[13].gain.value < .19 && localStorage.getItem('outerwilds.signalscope.discoveries') === 'sixth'));
             assert.equal(await page.textContent('#identified'), '');
             await page.click('#approach');
+            await page.waitForFunction(() => sim.inside && !!frozenKey, null, { timeout: 30000 });
+            await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
             await found('stranger');
-            await page.waitForFunction(() => stems.slice(-7)[6].gain.value > .98 && !!frozenKey, null, { timeout: 30000 });
+            await page.waitForFunction(() => stems[13].gain.value > .98 && !!frozenKey, null, { timeout: 30000 });
             assert.equal(await page.textContent('#identified'), '已识别的信号：幽禁者');
             assert.equal(await title(), 'Travelers');
-            await page.click('#ensemble');
-            await page.waitForFunction(() => stems.slice(-7).every((s, i) => i < 5 ? s.gain.value > .07 : s.gain.value < .001), null, { timeout: 30000 });
-            assert.equal(await page.textContent('#identified'), '');
-            await page.click('#ensemble');
+            assert(await page.isHidden('#ensemble'));
+            assert.equal(await page.locator('#signalList .found').count(), 2);
             await page.click('#reset');
             await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
             await findTravelers();
             assert.equal(await title(), 'Travelers’ encore');
             await page.click('#ensemble');
-            await page.waitForFunction(() => stems.slice(-7).every(s => s.gain.value > .07), null, { timeout: 30000 });
-            assert(await page.evaluate(() => stems.length === 7 && sim.t === 0 && sim.paused));
+            await page.waitForFunction(() => stems.length === 21 && stems[16].gain.value > .27, null, { timeout: 30000 });
+            assert(await page.evaluate(() => sim.t === 0 && sim.paused && stems.slice(-7).every((s, i) => i === 2 || !s.gain.value)));
+            const cues = await page.evaluate(() => {
+              const bank = stems.slice(-7), beat = bank[0].source.buffer.duration / 64;
+              return bank.map(({ when, offset, duration }) => [when - bank[2].when, offset, when + duration - bank[2].when].map(t => Math.round(t / beat)));
+            });
+            assert.deepEqual(cues, [[96, 32, 300], [128, 0, 320], [0, 0, 352], [64, 0, 288], [32, 32, 308], [160, 32, 280], [192, 0, 296]], '七人合奏编排应各按乐句进入/淡出: ' + JSON.stringify(cues));
             await page.evaluate(() => { sim.t = 1245; });
             await page.waitForFunction(() => $('ensemble').disabled, null, { timeout: 30000 });
-            await page.waitForFunction(() => musicBus.gain.value === 0 && stems.slice(-7).every(s => s.gain.value < .001), null, { timeout: 30000 });
+            await page.waitForFunction(() => musicBus.gain.value === 0, null, { timeout: 30000 });
             await page.evaluate(() => { sim.t = 0; });
             await page.waitForFunction(() => !$('ensemble').disabled, null, { timeout: 30000 });
-            await page.waitForFunction(() => musicBus.gain.value > .29 && stems.slice(-7).every(s => s.gain.value > .07), null, { timeout: 30000 });
+            await page.waitForFunction(() => musicBus.gain.value > .29 && stems[16].gain.value > .27, null, { timeout: 30000 });
             await page.click('#reset');
             await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
-            await page.click('#ensemble');
-            await page.waitForFunction(() => stems.slice(-7).every(s => s.gain.value < .001), null, { timeout: 30000 });
+            // Advance the last source to its ended event without a four-minute wait.
+            await page.evaluate(() => stems[16].source.stop());
+            await page.waitForFunction(() => $('ensemble').getAttribute('aria-pressed') === 'false' && signalscope.active, null, { timeout: 30000 });
             await page.reload();
             await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
             await page.evaluate(() => setOption('autoHide', false));
             assert.equal(await title(), 'Travelers’ encore');
-            assert(await page.evaluate(() => !signalscope.active && soundOn && $('receiver').hidden));
+            assert(await page.evaluate(() => !signalscope.active && soundOn));
             await page.click('#ensemble');
-            await page.waitForFunction(() => stems.length === 7 && stems.every(s => s.gain.value > .07), null, { timeout: 300000 });
+            await page.waitForFunction(() => stems.length === 7 && stems[2].gain.value > .27, null, { timeout: 300000 });
             assert(await page.evaluate(() => !signalscope.active && $('receiver').hidden));
             await page.evaluate(() => setOption('language', 'en'));
             assert.equal(await title(), 'Travelers’ encore');
@@ -1607,7 +1690,7 @@ async function main() {
             }), '320px 手机竖屏时合奏按钮应完整位于视口内、在导航栏中且不遮挡标志');
             await page.click('#ensemble');
             assert.equal(await page.getAttribute('#ensemble', 'aria-pressed'), 'false');
-            await page.waitForFunction(() => !signalscope.enabled && audio.state === 'running' && ambience.gain.value > .12, null, { timeout: 30000 });
+            await page.waitForFunction(() => !signalscope.enabled && audio.state === 'running' && ambience.gain.value > .018, null, { timeout: 30000 });
             // Second discovery order: the five explorers, the Prisoner, then the sixth location.
             await page.setViewportSize({ width: 1280, height: 720 });
             await page.waitForFunction(() => W === 1280 && H === 720 && !turned, null, { timeout: 30000 });
@@ -1618,17 +1701,24 @@ async function main() {
             await findTravelers();
             await choose('stranger');
             await page.click('#approach');
+            await page.waitForFunction(() => sim.inside && !!frozenKey, null, { timeout: 30000 });
+            await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
             await found('stranger');
             assert.equal(await title(), 'Travelers');
+            await page.click('#ensemble');
+            await page.waitForFunction(() => stems.length === 13, null, { timeout: 30000 });
+            assert(await page.evaluate(() => stems[12].source.buffer === stems[6].source.buffer &&
+              stems.slice(-6).every(s => s.source.buffer !== stems[5].source.buffer)), '合奏只创建已发现声部（6 声部，隐藏钢琴不参与）');
+            await page.click('#ensemble');
             await page.click('#reset');
             await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
             if (await page.evaluate(() => sim.moon === 5)) await blinkTo(false);
-            const lastMoon = await point('quantum');
             await blinkTo(true);
             await choose('quantum');
             assert.match(await page.textContent('#toast'), /暂时找不到量子卫星/);
             assert.equal(await title(), 'Travelers');
-            await page.mouse.move(...lastMoon);
+            const signal = await page.locator('#echo').boundingBox();
+            await page.mouse.move(signal.x + signal.width / 2, signal.y + signal.height / 2);
             await found('sixth');
             assert.equal(await title(), 'Travelers’ encore');
             // Even with the piano available and Encore unlocked, the distant
@@ -1641,7 +1731,7 @@ async function main() {
             assertClean(state, base);
           });
 
-          if (enabled('N')) await step('N. 循环尾声与声音控制：默认开启、总静音、End Times 87.5s cue/offset、背景/音乐双音量、暂停/倍速/跳回、超新星 cue 重叠、面具后直接下一轮、禁用合奏与恢复', async () => {
+          if (enabled('N')) await step('N. 循环尾声与声音控制：默认开启、总静音、End Times 87.5s cue/offset、背景/音乐双音量、环境音 0.02 与 3 秒淡出、暂停/倍速/跳回、超新星 cue 重叠、需五位发现才启用合奏、面具后直接下一轮与恢复', async () => {
             await page.evaluate(() => localStorage.removeItem('outerwilds.signalscope.discoveries'));
             await page.reload();
             await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
@@ -1766,13 +1856,27 @@ async function main() {
             await page.waitForFunction(() => !$('timeline').hidden, null, { timeout: 30000 });
             await page.fill('#seek', '1234');
             await page.waitForFunction(() => !finale.active && peak(ordinary) > .001, null, { timeout: 30000 });
-            await page.waitForFunction(() => finale.active && lastCue().offset < .2 && peak(ordinary) === 0, null, { timeout: 30000 });
+            // 75726c3: entering the finale ramps the ambience out over ~3 seconds.
+            await page.waitForFunction(() => finale.active && lastCue().offset < .3 && ambience.gain.value > 0, null, { timeout: 30000 });
+            const startFade = await page.evaluate(() => ambience.gain.value);
+            await page.waitForTimeout(650);
+            assert(await page.evaluate(start => ambience.gain.value > 0 && ambience.gain.value < start, startFade), '进入尾声时环境音应约 3 秒淡出');
+            await page.waitForFunction(() => ambience.gain.value === 0 && peak(ordinary) === 0, null, { timeout: 30000 });
             await page.fill('#seek', '1300');
             await page.waitForFunction(() => lastCue().offset > 64 && lastCue().offset < 66 && peak(monitor) > .001, null, { timeout: 30000 });
             await page.fill('#seek', '300');
             await page.waitForFunction(() => !finale.active && peak(ordinary) > .001, null, { timeout: 30000 });
             await page.click('#time');
             await page.waitForFunction(() => $('timeline').hidden, null, { timeout: 30000 });
+            // #ensemble only appears once all five explorers have been discovered.
+            await page.evaluate(() => { sim.paused = true; sim.t = 0; reset(); pauseState(); });
+            await page.waitForFunction(() => !!frozenKey && sim.t === 0, null, { timeout: 30000 });
+            for (const id of ['ember', 'rock', 'brittle', 'giant', 'dark']) {
+              await page.mouse.move(...await page.evaluate(id => [byId[id].sx, byId[id].sy], id));
+              await page.waitForFunction(id => localStorage.getItem('outerwilds.signalscope.discoveries')?.split(',').includes(id), id, { timeout: 30000 });
+            }
+            assert(await page.isVisible('#ensemble'), '发现五位探险家后 #ensemble 才出现');
+            await page.evaluate(() => { sim.paused = false; pauseState(); });
             await page.click('#ensemble');
             await page.click('#scope');
             await page.waitForFunction(() => !signalscope.active && soundOn && peak(ordinary) > .001, null, { timeout: 30000 });
@@ -1790,7 +1894,7 @@ async function main() {
         }
       }
 
-      if (enabled('O')) await step('O. 过场画面：固定太阳焦距、坍缩/新星/白屏/面具/眼孔、倒回、竖屏与下一轮回总览', async () => {
+      if (enabled('O')) await step('O. 过场画面：固定太阳焦距、坍缩/新星/白屏/面具/眼孔、openingFrame 预览一致性、倒回、竖屏与下一轮回总览', async () => {
         const pass = await openPage(browser, { deviceScaleFactor: 1 });
         try {
           const page = pass.page;
@@ -1827,9 +1931,19 @@ async function main() {
           const wash = await at(1354), dark = await at(1357.65);
           assert(wash.passage && wash.white > .99 && dark.ink === 0, '白屏后应进入面具暗场: ' + JSON.stringify([wash, dark]));
           const mask = await at(1361.45), eye = await at(1362.65);
-          assert(mask.ink > .04 && mask.rgb[0] < 20 && eye.white > .001 && eye.rgb.every(x => x > 230), '面具与眼孔画面异常: ' + JSON.stringify([mask, eye]));
+          assert(mask.ink > .04 && mask.rgb[0] < 20 && eye.rgb[0] > eye.rgb[2] * 2, '面具与眼孔画面异常: ' + JSON.stringify([mask, eye]));
+          await at(1363.26);
+          // bc7e3cd: the opening shows the real next-loop frame (openingFrame),
+          // with no flash, glow or filaments composited over its central half.
+          assert(await page.evaluate(() => {
+            const opening = openingFrame.canvas.getContext('2d');
+            const w = screenMap.width, h = screenMap.height;
+            const pixels = c => c.getImageData(w / 4, h / 4, w / 2, h / 2).data;
+            const preview = pixels(opening);
+            return pixels(ctx).every((value, i) => Math.abs(value - preview[i]) < 2);
+          }), '眼孔中央应露出与 openingFrame 完全一致的新循环画面');
           const rewind = await at(1320);
-          assert(!rewind.passage && Math.abs(rewind.r - giant.r) < .1, '倒回坍缩时刻应恢复同一太阳焦距: ' + JSON.stringify([giant, rewind]));
+          assert(!rewind.passage && Math.abs(rewind.r - giant.r) < .1 && await page.evaluate(() => sim.focus === 'sun' && !openingFrame), '倒回坍缩时刻应恢复同一太阳焦距并清除 openingFrame: ' + JSON.stringify([giant, rewind]));
           assertClean(state, base);
           await page.setViewportSize({ width: 390, height: 844 });
           await page.waitForFunction(() => turned === true && W === 844 && H === 390, null, { timeout: 30000 });
@@ -1844,6 +1958,262 @@ async function main() {
           expectRequested(state, LOCAL_ASSETS);
         } finally {
           await pass.context.close().catch(() => {});
+        }
+      });
+
+      if (enabled('P') || enabled('Q')) {
+        const render = await openPage(browser);
+        try {
+          const page = render.page;
+          const state = render.state;
+          await page.goto(base + '/', { waitUntil: 'load' });
+          await ready(page);
+
+          if (enabled('P')) await step('P. 末段遮挡与探测器深度：超新星波前/粒子被天体深度遮挡、聚焦近景与倒回；探测器发射光晕被深巨星遮挡', async () => {
+            await resetState(page, { t: 0, moon: 3 });
+            // Upstream nova.js inherits the default real-distance view; the
+            // shared local resetState switches to the diagram for other groups.
+            await page.evaluate(() => setOption('realScale', true));
+            await page.evaluate(() => {
+              sim.paused = true; sim.t = 1342.7; reset(); pauseState(); setOption('autoHide', false); hideInterface(true);
+            });
+            await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+            const frame = async t => {
+              await page.evaluate(t => { sim.t = t; frozenKey = ''; }, t);
+              await page.waitForFunction(t => frozenKey.startsWith(t + '|'), t, { timeout: 30000 });
+              return page.evaluate(() => {
+                const e = byId.ember, p = ctx.getImageData(e.sx * dpr, e.sy * dpr, 1, 1).data;
+                const R = display(waveRadius(sim.t), waveRadius(sim.t) * .03) * scale / max(.08, byId.sun.w);
+                return { rgb: Array.from(p).slice(0, 3), over: R - hypot(e.sx - byId.sun.sx, e.sy - byId.sun.sy), depth: e.depth };
+              });
+            };
+            // The screen-space disc already covers Ember Twin, but its near
+            // shell is still behind the planet: the body must remain visible.
+            const inside = await frame(1342.78);
+            assert(inside.over > 0, '波前屏幕圆盘此时应已覆盖余烬双星: ' + JSON.stringify(inside));
+            assert(inside.rgb[0] > inside.rgb[2] && inside.rgb[0] > 45, '波前尚未吞没时余烬双星应仍可见: ' + JSON.stringify(inside));
+            const swallowed = await frame(1342.86);
+            assert(swallowed.rgb[2] > 200 && swallowed.rgb[1] > 150, '波前越过后应吞没余烬双星: ' + JSON.stringify(swallowed));
+            // Focused close-up: the same depth rule applies.
+            await page.evaluate(() => { focusBody('ember'); sim.t = 1342.5; frozenKey = ''; });
+            await page.waitForFunction(() => sim.focus === 'ember' && blend > .999 && !!frozenKey, null, { timeout: 30000 });
+            let focusPixel = await page.evaluate(() => { const e = byId.ember, p = ctx.getImageData(e.sx * dpr, e.sy * dpr, 1, 1).data; return Array.from(p).slice(0, 3); });
+            assert(focusPixel[0] > focusPixel[2], '聚焦近景中波前到达前余烬双星仍在前景: ' + JSON.stringify(focusPixel));
+            await page.evaluate(() => { sim.t = 1344; frozenKey = ''; });
+            await page.waitForFunction(() => frozenKey.startsWith('1344|'), null, { timeout: 30000 });
+            focusPixel = await page.evaluate(() => { const e = byId.ember, p = ctx.getImageData(e.sx * dpr, e.sy * dpr, 1, 1).data; return Array.from(p).slice(0, 3); });
+            assert(focusPixel[2] > 200 && focusPixel[1] > 150, '波前表面越过后应吞没聚焦的余烬双星: ' + JSON.stringify(focusPixel));
+            // Particle/veil layer: switching the 2D burst off must not change a
+            // pixel of the still-visible part of Ember Twin, while it does change sky pixels.
+            await page.evaluate(() => { sim.t = 1343; reset(); hideInterface(true); frozenKey = ''; });
+            await page.waitForFunction(() => !sim.focus && frozenKey.startsWith('1343|'), null, { timeout: 30000 });
+            await page.evaluate(() => { window.__novaFrame = ctx.getImageData(0, 0, screenMap.width, screenMap.height).data; });
+            await page.evaluate(() => { window.__novaBurst = supernova.burst; supernova.burst = () => {}; frozenKey = ''; });
+            await page.waitForFunction(() => frozenKey.startsWith('1343|'), null, { timeout: 30000 });
+            const particles = await page.evaluate(() => {
+              const a = window.__novaFrame, d = ctx.getImageData(0, 0, screenMap.width, screenMap.height).data;
+              const e = byId.ember, sx = e.sx * dpr, sy = e.sy * dpr, r = e.sr * dpr;
+              let diff = 0, inBody = 0;
+              for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - a[i]) + Math.abs(d[i + 1] - a[i + 1]) + Math.abs(d[i + 2] - a[i + 2]) > 8) {
+                diff++; const p = i >> 2, x = p % screenMap.width, y = (p / screenMap.width) | 0;
+                if ((x - sx) ** 2 + (y - sy) ** 2 < r * r) inBody++;
+              }
+              return { diff, inBody };
+            });
+            await page.evaluate(() => { supernova.burst = window.__novaBurst; delete window.__novaBurst; delete window.__novaFrame; frozenKey = ''; });
+            await page.waitForFunction(() => frozenKey.startsWith('1343|'), null, { timeout: 30000 });
+            assert(particles.diff > 0, '爆发粒子层应仍在天空可见: ' + JSON.stringify(particles));
+            assert.equal(particles.inBody, 0, '尘埃与光晕不应画在仍可见的余烬双星身上: ' + JSON.stringify(particles));
+            // bc7e3cd probe-depth: with seed 485 the launched probe passes behind Giant's Deep.
+            await page.evaluate(() => {
+              sim.paused = true; sim.t = .6; reset(); pauseState();
+              setOption('autoHide', false); hideInterface(true); cycle.begin(485); frozenKey = '';
+            });
+            await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+            const hidden = await page.evaluate(() => {
+              const st = launchState(byId.probe), sp = screenPoint(st.scout), e = byId.giant;
+              const px = ctx.getImageData(sp.sx * dpr, sp.sy * dpr, 1, 1).data;
+              return { rgb: Array.from(px).slice(0, 3), d: hypot(sp.sx - e.sx, sp.sy - e.sy), sr: e.sr,
+                front: originDepth + e.depth * scale > originDepth + st.scout.depth * scale };
+            });
+            assert(hidden.d < hidden.sr && hidden.front, '探测器应位于深巨星圆盘内且在其后方: ' + JSON.stringify(hidden));
+            assert(hidden.rgb[0] < 120 && hidden.rgb[1] < 160, '前景行星应遮挡探测器的紫色光晕: ' + JSON.stringify(hidden.rgb));
+            await page.evaluate(() => { sim.t = 2; frozenKey = ''; });
+            await page.waitForFunction(() => frozenKey.startsWith('2|'), null, { timeout: 30000 });
+            const visible = await page.evaluate(() => {
+              const st = launchState(byId.probe), sp = screenPoint(st.scout);
+              // At 0.5x DPR the white core is sub-pixel; sample a tiny box around
+              // the scout and take its brightest pixel (the glow is lighter-blended).
+              const x = Math.round(sp.sx * dpr) - 4, y = Math.round(sp.sy * dpr) - 4;
+              const data = ctx.getImageData(x, y, 9, 9).data;
+              let best = [0, 0, 0], bestSum = 0;
+              for (let i = 0; i < data.length; i += 4) {
+                const sum = data[i] + data[i + 1] + data[i + 2];
+                if (sum > bestSum) { bestSum = sum; best = Array.from(data.subarray(i, i + 3)); }
+              }
+              return best;
+            });
+            assert(visible[0] > 150 && visible[1] > 100 && visible[2] > 170, '飞出遮挡后探测器发射光晕应正常可见: ' + JSON.stringify(visible));
+            assertClean(state, base);
+          });
+
+          if (enabled('Q')) await step('Q. 交互相机与 hover 深度：leaveFocus 恢复聚焦前视角、目标切换、eclipse 返回、reset、阴影部分命中、共享声部与选中框深度（WebGL+软件）', async () => {
+            await resetState(page, { t: 0, moon: 3 });
+            const settleOn = id => page.waitForFunction(id => sim.focus === (id || null) && !!frozenKey && frozenKey.split('|')[2] === (id || ''), id || null, { timeout: 30000 });
+            const point = id => page.evaluate(id => [byId[id].sx, byId[id].sy], id);
+            await page.evaluate(() => {
+              sim.paused = true; sim.t = 0; pauseState(); setOption('autoHide', false);
+              Object.assign(goal, { yaw: TAU + .45, pitch: -.33, z: 1.52, dx: 90, dy: -40 });
+              Object.assign(view, goal); frozenKey = '';
+            });
+            await settleOn(null);
+            const start = await page.evaluate(() => ({ ...view }));
+            await page.mouse.click(...await point('giant'));
+            await settleOn('giant');
+            await page.evaluate(() => {
+              inspect.yaw = .44; inspect.pitch = -.25; inspect.zoom = 1.3;
+              focusBody('rock', true);
+            });
+            await settleOn('rock');
+            await page.keyboard.press('Escape');
+            await settleOn(null);
+            assert.deepEqual(await page.evaluate(() => ({ ...view })), start, 'Escape 应恢复首次聚焦前的视角');
+            await page.evaluate(() => focusBody('stranger'));
+            await settleOn('stranger');
+            await page.click('#approach');
+            await page.click('#detail .close');
+            await settleOn(null);
+            assert.deepEqual(await page.evaluate(() => ({ ...view })), start, '关闭详情应恢复首次聚焦前的视角');
+            await page.click('#reset');
+            await page.waitForFunction(() => view.z === 1 && !!frozenKey, null, { timeout: 30000 });
+            assert(await page.evaluate(() => view.dx === 0 && view.dy === 0 && view.pitch === 0 && view.yaw === 0), 'reset 应回到 homeView');
+            assert(await page.isHidden('#detail'));
+            // Shadow priority + partial-hit tolerance: the eclipse owns a slightly
+            // larger hit disc than its silhouette while the Sun's rim stays the Sun.
+            await page.evaluate(() => {
+              setOption('labels', false);
+              goal.yaw = strangerYaw; goal.pitch = Math.asin(strangerTilt) - Math.asin(base);
+              Object.assign(view, goal); frozenKey = '';
+            });
+            await settleOn(null);
+            const [x, y] = await point('stranger');
+            const radius = await page.evaluate(() => byId.stranger.sr);
+            assert(await page.evaluate(() => hit(byId.sun.sx, byId.sun.sy, true) === 'stranger' &&
+              hit(byId.sun.sx + byId.sun.sr - 2, byId.sun.sy, true) === 'sun'), '阴影中心应优先命中，太阳边缘应回退到太阳');
+            await page.mouse.move(x + radius + 4, y);
+            await page.waitForFunction(() => sim.hover === 'stranger', null, { timeout: 30000 });
+            await page.mouse.click(x + radius + 4, y);
+            await settleOn('stranger');
+            await page.mouse.click(5, 5);
+            await settleOn(null);
+            assert(await page.evaluate(() => byId.stranger.visible && hypot(byId.stranger.sx - byId.sun.sx, byId.stranger.sy - byId.sun.sy) < .01), '离开聚焦应回到遮挡视角');
+            // Timber Hearth's bramble seed shares Feldspar's harmonica; directing
+            // the receiver to a neighbour must not switch focus.
+            await page.evaluate(() => { reset(); Object.assign(view, goal); frozenKey = ''; });
+            await settleOn(null);
+            await page.click('#scope');
+            await page.mouse.click(...await point('timber'));
+            await settleOn('timber');
+            for (const [id, name] of [['timber', '费尔德斯巴'], ['rock', '埃斯科'], ['timber', '费尔德斯巴']]) {
+              await page.mouse.move(...await point(id));
+              await page.waitForFunction(name => sim.focus === 'timber' && $('identified').textContent.endsWith(name), name, { timeout: 30000 });
+            }
+            assert.equal(await page.locator('#discoveries .found[data-id=dark]').count(), 1, '木炉星声部应记为发现费尔德斯巴');
+            await page.click('#scope');
+            await page.waitForFunction(() => !signalscope.active, null, { timeout: 30000 });
+            // Hover brackets are tracks, so they respect the mesh depth on both renderers.
+            const hoverBrackets = () => page.evaluate(() => {
+              reset(); sim.paused = true; sim.t = 0; setOption('autoHide', false); setOption('orbits', false);
+              Object.assign(view, goal); blend = 0; layout(); positionCamera();
+              const c = surface(200);
+              const sample = depth => {
+                c.clearRect(0, 0, 200, 200);
+                scene3D.begin(c, 200, 200, 1, 0, null, { cx: 100, cy: 100, invF: 0, depthRate: .001 });
+                scene3D.draw('sun', 100, 100, 60);
+                if (depth) {
+                  sim.hover = 'timber';
+                  Object.assign(byId.timber, { sx: 100, sy: 100, depth });
+                  drawHover();
+                }
+                scene3D.end();
+                return c.getImageData(0, 0, 200, 200).data;
+              };
+              const ref = sample(0);
+              const delta = depth => sample(depth).reduce((n, x, i) => n + Number(Math.abs(x - ref[i]) > 10), 0);
+              return [scene3D.accelerated, delta(160), delta(-160)];
+            });
+            const hw = await hoverBrackets();
+            assert(hw[0] === true && hw[1] > 25 && hw[2] === 0, 'WebGL hover 选中框应按深度遮挡: ' + JSON.stringify(hw));
+            await page.addInitScript(() => {
+              const get = HTMLCanvasElement.prototype.getContext;
+              HTMLCanvasElement.prototype.getContext = function (id, ...args) { return id === 'webgl2' ? null : get.call(this, id, ...args); };
+            });
+            await page.reload();
+            await page.waitForFunction(() => typeof scene3D !== 'undefined' && typeof frozenKey !== 'undefined' && sim.paused === true, null, { timeout: 30000 });
+            const sw = await hoverBrackets();
+            assert(sw[0] === false && sw[1] > 25 && sw[2] === 0, '软件渲染 hover 选中框应按深度遮挡: ' + JSON.stringify(sw));
+            assertClean(state, base);
+            expectRequested(state, LOCAL_ASSETS);
+          });
+        } finally {
+          await render.context.close().catch(() => {});
+        }
+      }
+
+      if (enabled('R')) await step('R. 信号发现设置：hideMarks 联动、发现标记计数、重置发现进度、localStorage 重载与 #ensemble 门槛', async () => {
+        const config = await openPage(browser);
+        try {
+          const page = config.page;
+          const state = config.state;
+          await page.goto(base + '/', { waitUntil: 'load' });
+          await ready(page);
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; reset(); pauseState(); setOption('autoHide', false); });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          assert(await page.evaluate(() => 'hideMarks' in options && !options.hideMarks && !$('hideMarks').checked && !!$('resetDiscoveries')));
+          const displays = () => page.evaluate(() => ['discoveries', 'signalList', 'signalHeading'].map(id => getComputedStyle($(id)).display));
+          assert((await displays()).every(x => x !== 'none'), '默认发现标记应可见');
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.check('#hideMarks');
+          assert(await page.evaluate(() => options.hideMarks && $('hideMarks').checked && document.body.classList.contains('hideMarks')));
+          assert((await displays()).every(x => x === 'none'), '隐藏发现标记后三处标记均应 display:none');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.uncheck('#hideMarks');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          assert((await displays()).every(x => x !== 'none'), '取消隐藏后标记应重新显示');
+          // Seed a partially completed discovery state and reload it from storage.
+          await page.evaluate(() => localStorage.setItem('outerwilds.signalscope.discoveries', 'ember,rock,brittle,giant,dark'));
+          await page.reload();
+          await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; pauseState(); setOption('autoHide', false); reset(); });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.locator('#signalList .found').count(), 5);
+          assert(await page.isVisible('#ensemble'));
+          assert.equal(await page.textContent('#ensemble span'), 'Travelers');
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.click('#resetDiscoveries');
+          assert.equal(await page.evaluate(() => localStorage.getItem('outerwilds.signalscope.discoveries')), null);
+          assert.equal(await page.locator('#signalList .found').count(), 0);
+          assert(await page.isHidden('#ensemble'));
+          assert.equal(await page.textContent('#ensemble span'), 'Travelers');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          // Reset survives a reload.
+          await page.reload();
+          await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; pauseState(); setOption('autoHide', false); });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.locator('#signalList .found').count(), 0);
+          assert(await page.isHidden('#ensemble'));
+          assertClean(state, base);
+          expectRequested(state, LOCAL_ASSETS);
+        } finally {
+          await config.context.close().catch(() => {});
         }
       });
     }

@@ -3,13 +3,22 @@
 const signalscope=(()=>{
   const travelers=['ember','rock','brittle','giant','dark'];
   const ids=[...travelers,'sixth','stranger'];
+  const sources=[...ids,'timber'];
+  // Both ends of the bramble seed lead to the same harmonica.
+  const playerFor=id=>id==='timber'?'dark':id==='twins'?'ember':id;
   const players={
-    ember:['切特','Chert'],rock:['埃斯克','Esker'],brittle:['瑞拜克','Riebeck'],
+    ember:['切特','Chert'],rock:['埃斯科','Esker'],brittle:['瑞拜克','Riebeck'],
     giant:['加布罗','Gabbro'],dark:['费尔德斯巴','Feldspar'],
-    sixth:['索莱内姆','Solanum'],stranger:['幽禁者','The Prisoner']
+    sixth:['所莱内姆','Solanum'],stranger:['幽禁者','The Prisoner']
   };
   // Relative levels fitted against the full seven-player passage of Encore.
   const ensembleLevels={ember:.274,rock:.395,brittle:.288,giant:.321,dark:.078,sixth:.429,stranger:.43};
+  // Beats at 92 BPM, measured against the supplied Encore recording.
+  // Each part enters on a phrase boundary, then fades to its own cutoff.
+  const arrangement={
+    brittle:[0,344,352],dark:[32,288,308],giant:[64,256,288],
+    ember:[96,264,300],rock:[128,312,320],sixth:[160,256,280],stranger:[192,256,296]
+  };
   const discoveryKey='outerwilds.signalscope.discoveries';
   const discoveries=new Set();
   try{
@@ -17,13 +26,30 @@ const signalscope=(()=>{
     for(const id of ids)if(saved.includes(id))discoveries.add(id);
   }catch{} // Some offline hosts disable local storage.
   const reticle=$('reticle'),button=$('ensemble'),wave=$('waveform').getContext('2d');
+  // Signal strength colour: white at rest, the screenshot text red as the
+  // midpoint, and the screenshot ring green at full strength.
+  const reticleStops=[[255,255,255],[168,95,95],[128,254,166]];
+  function reticleColor(level){
+    const k=clamp(level)*2,i=k<1?0:1,t=k-i;
+    return 'rgb('+reticleStops[i].map((v,j)=>Math.round(mix(v,reticleStops[i+1][j],t))).join(',')+')';
+  }
   const title=button.querySelector('span'),status=$('identified'),samples=new Float32Array(1024);
   const trace=wave.createLinearGradient(0,0,wave.canvas.width,0);
   trace.addColorStop(0,'#ffaf6500');trace.addColorStop(.17,'#ffaf65');
   trace.addColorStop(.5,'#ffdfad');trace.addColorStop(.83,'#ffaf65');trace.addColorStop(1,'#ffaf6500');
   let active=false,ensemble=false,tap=null;
   let score,output,analyser,voices;
-  let lastMoon,echo;
+  let lastMoon,echoWorld,echo,listeningToEcho=false;
+  const glow=$('echo'),hint=$('signalHint');
+  const markers=[$('discoveries'),$('signalList')].map(list=>ids.map(id=>{
+    const marker=document.createElement('span');
+    marker.className='voice'+(travelers.includes(id)?'':' secret');
+    marker.dataset.id=id;
+    marker.setAttribute('role','listitem');
+    marker.append(document.createElement('span'));
+    list.append(marker);
+    return marker;
+  }));
 
   // A finger has no hover position after release. Remember the last tap
   // so a signal in empty space (the sixth location) can still be heard.
@@ -34,34 +60,55 @@ const signalscope=(()=>{
   window.addEventListener('resize',()=>{tap=null});
 
   function showUnlock(){
+    button.hidden=!travelers.every(id=>discoveries.has(id));
     title.textContent=discoveries.size===ids.length?'Travelers’ encore':'Travelers';
+    for(const list of markers)for(const marker of list){
+      const id=marker.dataset.id,found=discoveries.has(id);
+      const name=found||travelers.includes(id)?tr(...players[id]):'???';
+      marker.firstChild.textContent=name;
+      marker.classList.toggle('found',found);
+      marker.setAttribute('aria-label',name+' · '+(found?tr('已发现','Found'):tr('未发现','Undiscovered')));
+    }
   }
-  showUnlock();
   function discover(id){
     if(!ids.includes(id)||discoveries.has(id))return;
     discoveries.add(id);
     try{localStorage.setItem(discoveryKey,[...discoveries].join(','))}catch{}
     showUnlock();
   }
+  function resetDiscoveries(){
+    if(ensemble)finishEnsemble();
+    discoveries.clear();
+    try{localStorage.removeItem(discoveryKey)}catch{}
+    showUnlock();
+  }
 
-  // Remember the last sighting in world coordinates so its echo still
-  // tracks the old location when we turn the map upside down.
+  // Keep the first unanswered signal in world coordinates even if the
+  // Moon moves again before the receiver is switched on.
   function observeMoon(q){
     if(q){
       lastMoon=unproject(q.original||q);
-      echo=null;
-    }else if(lastMoon&&sim.moon===5&&active){
-      echo=screenPoint(inView(project(...lastMoon)));
-      echo.sr=6;
+      if(discoveries.has('sixth')&&!listeningToEcho)echoWorld=null;
+    }else if(lastMoon&&sim.moon===5){
+      echoWorld??=lastMoon;
+      lastMoon=null;
     }
+    echo=echoWorld&&screenPoint(inView(project(...echoWorld)));
+    if(echo)echo.sr=14;
+  }
+  function updateGuide(){
+    const show=!discoveries.has('sixth')&&available('sixth');
+    glow.toggleAttribute('hidden',!show);
+    hint.toggleAttribute('hidden',!show||active);
+    if(show)glow.style.transform='translate('+echo.sx+'px,'+echo.sy+'px) translate(-50%,-50%)';
   }
   function sourcePoint(id){
     return id==='sixth'?echo:byId[id];
   }
 
   async function start(){
-    // Rapid toggles share one render. All stems start on the same audio
-    // sample and keep playing behind their faders, even on a paused map.
+    // Rapid toggles share one render. Schedule the performance against
+    // the audio clock so it keeps its tempo even on a paused map.
     const buffers=await (score??=renderSignals(audio));
     if(!(active||ensemble)||voices)return;
     output=audio.createGain();
@@ -72,19 +119,31 @@ const signalscope=(()=>{
     voices={};
     const when=audio.currentTime+.02;
     for(const id of ids){
+      if(ensemble&&!discoveries.has(id))continue;
       const source=audio.createBufferSource(),gain=audio.createGain();
       source.buffer=buffers[id];source.loop=true;
       gain.gain.value=0;
       source.connect(gain);
       const voice={source,gain:gain.gain,level:0};
       // The cloaking field lets a muffled trace of the strings through.
-      if(id==='stranger'){
+      if(id==='stranger'&&!ensemble){
         const filter=audio.createBiquadFilter();
         filter.frequency.value=400;
         gain.connect(filter).connect(analyser);
         voice.filter=filter;
       }else gain.connect(analyser);
-      source.start(when);
+      if(ensemble){
+        // Enter at the correct phase of the 64-beat loop, including
+        // mid-loop entrances. The last banjo release ends the performance.
+        const [enter,fade,end]=arrangement[id],beat=source.buffer.duration/64;
+        const level=ensembleLevels[id],begin=when+enter*beat;
+        gain.gain.setValueAtTime(0,begin);
+        gain.gain.linearRampToValueAtTime(level,begin+(enter ? .45 : .025));
+        gain.gain.setValueAtTime(level,when+fade*beat);
+        gain.gain.linearRampToValueAtTime(0,when+end*beat);
+        if(id==='brittle')source.onended=finishEnsemble;
+        source.start(begin,enter%64*beat,(end-enter)*beat);
+      }else source.start(when);
       voices[id]=voice;
     }
     output.gain.setTargetAtTime(.85,audio.currentTime,.035);
@@ -97,12 +156,14 @@ const signalscope=(()=>{
     const now=audio.currentTime,fade=soundOn&&audio.state==='running';
     if(fade)output.gain.setTargetAtTime(0,now,.025);
     else setGain(output,0);
-    for(const voice of Object.values(voices))voice.source.stop(fade?now+.2:now);
+    for(const {source} of Object.values(voices)){
+      source.onended=null;
+      source.stop(fade?now+.2:now);
+    }
     voices=output=analyser=null;
     samples.fill(0);
   }
-  // The toolbar player and the receiver share one bank of stems. Neither
-  // switch restarts the loop or changes the other switch's state.
+  // Opening or closing the scope during a performance leaves it in time.
   function syncPlayback(){
     $('scope').setAttribute('aria-pressed',active);
     button.setAttribute('aria-pressed',ensemble);
@@ -128,18 +189,21 @@ const signalscope=(()=>{
     syncPlayback();
   }
   function toggleEnsemble(){
-    if(finale.active||!ensureAudio())return;
-    ensemble=!ensemble;
+    if(button.hidden||finale.active||!ensureAudio())return;
+    if(ensemble)return finishEnsemble();
+    stop();
+    ensemble=true;
+    syncPlayback();
+  }
+  function finishEnsemble(){
+    stop();
+    ensemble=false;
     syncPlayback();
   }
   function available(id){
     const b=sourcePoint(id);
     if(finale.active||sim.inspectScout||!b?.visible||b.sx+b.sr<0||b.sx-b.sr>W||b.sy+b.sr<0||b.sy-b.sr>H)return false;
-    if(id==='stranger'){
-      const sun=byId.sun;
-      return sim.inside||(sun.visible&&hypot(b.sx-sun.sx,b.sy-sun.sy)<b.sr+sun.sr);
-    }
-    if(id==='sixth')return sim.moon===5&&!sim.focus&&!sim.photo;
+    if(id==='stranger')return true;
     return !sim.inside;
   }
   function drawWave(){
@@ -160,53 +224,63 @@ const signalscope=(()=>{
   function silentGap(x,y){
     let gap=Infinity;
     for(const b of Object.values(byId)){
-      if(!b.visible||b.cloaked||b.id==='twins'||ids.includes(b.id))continue;
+      if(!b.visible||b.cloaked||ids.includes(playerFor(b.id)))continue;
       gap=min(gap,hypot(x-b.sx,y-b.sy)-b.sr);
     }
     return gap;
   }
   function update(){
     if(button.disabled!==finale.active)button.disabled=finale.active;
+    updateGuide();
+    listeningToEcho=false;
     if(!active&&!ensemble)return;
     const scanning=active&&!ensemble&&!finale.active;
     // Read the normal map state without capturing clicks or changing focus.
     const cursor=pointer||tap;
     const x=cursor?.x??W*.5,y=cursor?.y??H*.5;
-    const selected=sim.focus||(pointer?.name===sim.hover?sim.hover:null);
-    const target=selected==='twins'?'ember':selected;
-    const gap=scanning&&!target?silentGap(x,y):Infinity;
     const range=max(36,min(W,H)*.09);
-    const wide=sim.focus?0:1-smooth(.13,.4,view.z);
+    const onEcho=scanning&&cursor&&available('sixth')&&hypot(x-echo.sx,y-echo.sy)<=echo.sr&&
+      (view.z>=.4||sim.focus||!discoveries.has('sixth'));
+    const wide=onEcho?0:1-smooth(.13,.4,view.z);
+    const gap=scanning?silentGap(x,y):Infinity;
     const levels={};
-    let peak=0,total=0,identified=null;
-    for(const id of ids){
+    let peak=0,total=0,identified=null,identifiedNear=Infinity;
+    for(const sourceId of sources){
+      const id=playerFor(sourceId);
       let level=0;
-      if(scanning&&available(id)){
-        const source=sourcePoint(id);
+      if(scanning&&available(sourceId)){
+        const source=sourcePoint(sourceId);
         const edge=max(0,hypot(x-source.sx,y-source.sy)-source.sr);
-        const near=target?Number(id===target):edge===0?1:
-          (1-smooth(3,range,edge))*smooth(0,min(16,edge),gap);
+        // Every signal inside the reticle falls off on its own distance.
+        // Focus and hover no longer decide which body is allowed to sound.
+        const near=edge===0?1:(1-smooth(3,range,edge))*smooth(0,min(16,edge),gap);
         // Only the five ordinary signals join the distant chorus. Panning
         // the beam off the system still lets each voice fade independently.
         const far=travelers.includes(id)?1-smooth(.8*range,range,edge):0;
         level=mix(near,far,wide);
         if(id==='stranger'&&!sim.inside)level*=.18;
-        if(!wide&&(cursor||sim.focus)&&level===1&&(!identified||sim.hover===id))identified=id;
+        if(!wide&&cursor&&level===1){
+          const distance=hypot(x-source.sx,y-source.sy);
+          if(!identified||distance<identifiedNear){identified=id;identifiedNear=distance;}
+        }
       }
-      levels[id]=level;total+=level;peak=max(peak,level);
+      // The nearer of Feldspar's two sources wins, never sum them.
+      const previous=levels[id]||0;
+      levels[id]=max(previous,level);
+      total+=levels[id]-previous;peak=max(peak,level);
     }
+    if(onEcho)identified='sixth';
+    listeningToEcho=identified==='sixth'&&sim.moon!==5;
     if(identified)discover(identified);
-    if(voices)for(const id of ids){
+    if(voices&&!ensemble)for(const id of ids){
       const voice=voices[id];
-      const included=travelers.includes(id)||discoveries.size===ids.length;
-      let level=levels[id]*mix(1/max(1,total),ensembleLevels[id],wide);
-      if(ensemble)level=finale.active||!included?0:ensembleLevels[id];
-      if(voice.filter&&voice.clear!==(ensemble||sim.inside)){
-        voice.clear=ensemble||sim.inside;
+      const level=levels[id]*mix(1/max(1,total),ensembleLevels[id],wide);
+      if(voice.filter&&voice.clear!==sim.inside){
+        voice.clear=sim.inside;
         voice.filter.frequency.setTargetAtTime(voice.clear?9000:400,audio.currentTime,.15);
       }
       if(level!==voice.level){
-        const fade=ensemble||id==='stranger'?.16:.045;
+        const fade=id==='stranger'?.16:.045;
         if(soundOn&&audio.state==='running')voice.gain.setTargetAtTime(level,audio.currentTime,fade);
         else voice.gain.setValueAtTime(level,audio.currentTime);
         voice.level=level;
@@ -220,9 +294,9 @@ const signalscope=(()=>{
     const radius=mix(26,range,wide);
     reticle.style.setProperty('--diameter',radius*80/33+'px');
     reticle.style.transform='translate('+x+'px,'+y+'px) translate(-50%,-50%)';
-    reticle.classList.toggle('tuned',peak>.05);
+    reticle.style.color=reticleColor(peak);
     drawWave();
   }
   return {get active(){return active},get enabled(){return active||ensemble},
-    toggle,update,available,observeMoon,toggleEnsemble};
+    toggle,update,available,observeMoon,toggleEnsemble,showUnlock,resetDiscoveries};
 })();

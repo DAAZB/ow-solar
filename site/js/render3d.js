@@ -617,12 +617,14 @@ const scene3D=(()=>{
     if(active)target.drawImage(canvas,0,0,width,height);
     if(scout)scoutGlow();
   }
-  function wave(x,y,r,age){
+  function wave(x,y,r,age,sunD){
     if(!active)return;
-    gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);gl.depthMask(false);gl.depthFunc(gl.LEQUAL);
+    gl.depthRange(.1,1);
+    gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-    plasma(x,y,r,age,width,height);
-    gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.useProgram(program);
+    plasma(x,y,r,age,width,height,projection,sunD);
+    gl.disable(gl.BLEND);gl.depthMask(true);gl.depthFunc(gl.LESS);gl.useProgram(program);
   }
 
   // Depth-buffered software renderer used when WebGL is unavailable.

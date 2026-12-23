@@ -16,13 +16,34 @@ const supernova=(()=>{
       }`));
     gl.attachShader(program,compile(gl.FRAGMENT_SHADER,`#version 300 es
       precision highp float;
-      uniform float age;
+      uniform float age,sunD;
+      uniform vec4 optics;
+      uniform vec3 disc;
       in vec2 p;
       out vec4 color;
       ${noise}
       void main(){
         float r=length(p);
         if(r>1.7)discard;
+        // Put the near face of the expanding sphere at the same depth scale
+        // as the mesh renderer, so the plasma is hidden by bodies in front
+        // of it and covers them once the front has swept past.
+        float wS=max(.08,1.-optics.z*sunD);
+        float R=disc.z*wS;
+        float qx=p.x*disc.z*wS,qy=p.y*disc.z*wS;
+        float px=(disc.x+p.x*disc.z-optics.x)*optics.z;
+        float py=(disc.y+p.y*disc.z-optics.y)*optics.z;
+        float A=px*px+py*py+1.;
+        float S=px*qx+py*qy;
+        float C=qx*qx+qy*qy-R*R;
+        float det=S*S-A*C;
+        gl_FragDepth=1.;
+        if(det>=0.){
+          float delta=(S+sqrt(det))/A;
+          float depth=sunD+delta;
+          float w=1.-optics.z*depth;
+          gl_FragDepth=clamp(.55+.45*(.8-optics.w*depth/max(w,.0001)),0.,1.);
+        }
         if(r<.48){color=vec4(1.);return;}
         // Moving sheets on two different depth slices of a turbulent front.
         vec3 q=vec3(p,sqrt(max(0.,1.21-r*r))*.45+age*.13);
@@ -42,17 +63,26 @@ const supernova=(()=>{
       }`));
     gl.linkProgram(program);
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
-    const uniforms=['screen','disc','age'].map(name=>gl.getUniformLocation(program,name));
-    return (x,y,r,age,w,h)=>{
+    const uniforms=['screen','disc','age','optics','sunD'].map(name=>gl.getUniformLocation(program,name));
+    return (x,y,r,age,w,h,view,sunD)=>{
       gl.useProgram(program);
       gl.uniform2f(uniforms[0],w,h);
       gl.uniform3f(uniforms[1],x,y,r);
       gl.uniform1f(uniforms[2],age);
+      gl.uniform4f(uniforms[3],view.cx,view.cy,view.invF,view.depthRate);
+      gl.uniform1f(uniforms[4],sunD);
       gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     };
   }
 
   const spectrum=[[-1,[250,18,4]],[2,[255,64,13]],[6,[255,137,35]],[8.7,[255,225,180]],[10,[138,193,255]]];
+  // Fixed directions on the solar sphere for the prominence loops. Using
+  // the same sun basis as the mesh makes them turn with the view instead
+  // of staying a screen-space ring.
+  const prominences=Array.from({length:45},(_,j)=>{
+    const y=-.92+1.84*(j+.5)/45,a=j*2.39996323+1.2,r=sqrt(1-y*y);
+    return [r*cos(a),y,r*sin(a)];
+  });
   function corona(c,r){
     const age=smooth(750,1260,sim.t),s=sim.t-schedule.collapse;
     if(s<0){
@@ -71,19 +101,30 @@ const supernova=(()=>{
     limb.addColorStop(0,heat);limb.addColorStop(.2,heat+'8c');limb.addColorStop(1,heat+'00');
     c.save();c.globalCompositeOperation='lighter';c.globalAlpha*=age*.63;
     circle(c,0,0,reach,limb);
-    // Thin magnetic loops behind the limb of the red giant.
+    // Thin magnetic loops attached to the rotating solar surface.
     c.globalAlpha*=1-smooth(1,5,s);
     c.scale(r,r);c.lineCap='round';
-    for(let j=0;j<15;j++){
-      c.rotate(2.4);
+    const angles=surfaceAngles('sun'),local=sim.focus==='sun'&&!options.orbitFocus;
+    const rot=scene3D.rotate(focusRotation,scene3D.basis(
+      angles[0]+(local?inspect.yaw:0),angles[1]+(local?inspect.pitch:0),angles[2]));
+    for(let j=0;j<prominences.length;j++){
+      const v=scene3D.rotate(rot,prominences[j]);
+      if(v[2]<-.28)continue;
+      const edge=smooth(-.28,.08,v[2]),ring=hypot(v[0],v[1]);
+      if(ring<.78)continue;
       const u=(s*.098+j*.647)%1+1,life=u%1;
       const h=sin(life*Math.PI)*(.09+.15*sin(j*52)**2);
+      c.save();
+      c.rotate(Math.atan2(-v[1],v[0]));
+      c.scale(ring,ring);
+      c.globalAlpha*=edge;
       for(let k=0;k<6;k++){
         c.beginPath();c.moveTo(.94,-.06);
         c.bezierCurveTo(1.02+h*.62,-.14+k*.006,1.+h+.06*sin(j+k*.23),.048-h*.2,.94,.06);
         c.lineWidth=k===0?.035:.004;
         c.strokeStyle=k===0?'#ff500f23':'#ff881f77';c.stroke();
       }
+      c.restore();
     }
     c.restore();
   }
@@ -97,9 +138,30 @@ const supernova=(()=>{
     const reach=hypot(max(sx,W-sx),max(sy,H-sy));
     return mix(physical,max(physical,reach*1.87),smooth(schedule.whiteout-6,schedule.whiteout+.35,sim.t)**2);
   }
+  // Depth of the near face of the expanding wave sphere at a screen point,
+  // using the same projection as the mesh vertex shader. Beyond the sphere
+  // silhouette there is no surface (and no occluder).
+  function nearSurfaceDepth(x,y){
+    const b=byId.sun,sunD=originDepth+b.depth*scale;
+    const wS=max(.08,1-lens.invF*sunD),R=radius()*wS;
+    const qx=(x-b.sx)*wS,qy=(y-b.sy)*wS;
+    const px=(x-lens.cx)*lens.invF,py=(y-lens.cy)*lens.invF;
+    const A=px*px+py*py+1,S=px*qx+py*qy,C=qx*qx+qy*qy-R*R;
+    const det=S*S-A*C;
+    return det<0?Infinity:sunD+(S+sqrt(det))/A;
+  }
+  function frontBodies(){
+    const out=[];
+    for(const b of Object.values(byId)){
+      if(b===byId.sun||!b.visible||!(b.sr>0))continue;
+      if(originDepth+b.depth*scale>nearSurfaceDepth(b.sx,b.sy))out.push(b);
+    }
+    return out;
+  }
   function plasma(){
     const b=byId.sun;
-    if(sim.t>=schedule.nova&&b.visible)scene3D.wave(b.sx,b.sy,radius(),sim.t-schedule.nova);
+    if(sim.t>=schedule.nova&&b.visible)
+      scene3D.wave(b.sx,b.sy,radius(),sim.t-schedule.nova,originDepth+b.depth*scale);
   }
   // Deterministic ejecta on a sphere. Sample small groups with similar
   // velocities so that the initial burst breaks into glowing filaments.
@@ -122,7 +184,15 @@ const supernova=(()=>{
     if(t<0||!b.visible)return;
     const d=radius(),base=display(4000,120)*scale/b.w;
     const extent=hypot(W,H);
-    c.save();c.translate(b.sx,b.sy);
+    c.save();
+    // The 2D halo and ejecta must respect the same occlusion as the plasma.
+    const front=frontBodies();
+    if(front.length){
+      c.beginPath();c.rect(0,0,W,H);
+      for(const o of front){c.moveTo(o.sx+o.sr,o.sy);c.arc(o.sx,o.sy,o.sr,0,TAU);}
+      c.clip('evenodd');
+    }
+    c.translate(b.sx,b.sy);
     if(!scene3D.accelerated){
       const light=c.createRadialGradient(0,0,0,0,0,d*1.3);
       light.addColorStop(0,'white');light.addColorStop(.53,'white');

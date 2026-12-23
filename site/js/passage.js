@@ -1,12 +1,41 @@
 'use strict';
 
-// The upper aperture stays on the optical axis. A constant forward speed
-// gives the rapid acceleration at the end, with the recessed eyes and the
-// outer frame passing the viewer on different planes.
+// Render frame zero once behind the mask, before layout rebuilds the
+// current frame. Keep the old loop and camera intact for timeline seeks.
+const eyeOpens=4.26;
+let openingFrame;
+function preparePassage(){
+  if(sim.t<schedule.mask+eyeOpens){
+    openingFrame=null;
+    return;
+  }
+  const key=[W,H,dpr,options.realScale,options.orbits,options.light].join('|');
+  if(openingFrame?.key===key)return;
+  const state={...sim},camera={...view},follow=tracked,amount=blend;
+  try{
+    Object.assign(sim,{t:0,moon:3,focus:null,hover:null,quiet:true,inside:false,inspectScout:false,photo:false});
+    Object.assign(view,homeView);
+    blend=0;
+    lastLayout=undefined;
+    layout();positionCamera();
+    const c=surface(screenMap.width,screenMap.height);
+    c.setTransform(dpr,0,0,dpr,0,0);
+    drawSystem(c,0);
+    openingFrame={key,canvas:c.canvas};
+  }finally{
+    Object.assign(sim,state);Object.assign(view,camera);
+    blend=amount;tracked=follow;lastLayout=undefined;
+  }
+}
+
+// Keep the top eye on the optical axis. Its diamond reaches the farthest
+// corner exactly as the new loop takes over, at the same projection.
 function nomaiMask(c,time){
-  const distance=5.44-time,unit=min(H,W*1.12)/496;
+  const unit=min(H,W*1.12)/496,end=LOOP-schedule.mask;
+  const remaining=(end-time)*(1-.84*smooth(eyeOpens,end,time));
+  const distance=remaining+1.64*unit*20/((W+H)/2+2)-.045;
   c.save();c.translate(W/2,H/2);
-  const opening=smooth(4.26,4.94,time);
+  const opening=smooth(eyeOpens,eyeOpens+.36,time);
   function plane(z,draw){
     if(distance-z<.012)return;
     const k=1.64*unit/(distance-z);
@@ -28,7 +57,7 @@ function nomaiMask(c,time){
   function diamond(r,color){
     face(color,0,-r,r,0,0,r,-r,0);
   }
-  function eye(x,y,lit){
+  function eye(x,y){
     c.save();c.translate(x,y);
     // Alternating bevels of the stone, metal channel and inner throat.
     for(const [width,upper,lower] of [
@@ -40,10 +69,7 @@ function nomaiMask(c,time){
       face(upper,-width,0,0,-width,width,0);
       face(lower,-width,0,width,0,0,width);
     }
-    if(lit&&opening>0){
-      const v=Math.round(opening*246*(1-smooth(4.85,5.1,time)));
-      diamond(20,'rgb('+v+','+v+','+v+')');
-    }else diamond(22,'#030202');
+    diamond(22,'#030202');
     c.restore();
   }
   function band(r1,r2,a,b,color){
@@ -106,7 +132,7 @@ function nomaiMask(c,time){
     stripe('#f1d8a8',1.5,0,46,0,146);
     stripe('#271e1f',3,-84,25,0,-58,84,25);
     stripe('#87796a',6,-84,29,0,-55,84,29);
-    eye(-44,44,false);eye(44,44,false);eye(0,0,true);
+    eye(-44,44);eye(44,44);eye(0,0);
   });
   // Vignette in object space darkens the outer rim, not the empty sky.
   plane(-.045,()=>{
@@ -115,33 +141,17 @@ function nomaiMask(c,time){
     shade.addColorStop(.86,'#020206ba');shade.addColorStop(1,'#000');
     c.fillStyle=shade;c.fillRect(-265,-240,530,540);
   });
-  if(opening){
-    const size=unit*31*opening;
-    c.globalCompositeOperation='lighter';c.globalAlpha=opening;
-    // Only the brief violet filaments at the threshold of the upper eye.
-    // There is no memory reel beyond it.
-    const through=smooth(5.22,5.7,time);
-    if(through>0){
-      const rand=rng(421);
-      c.save();c.scale(unit,unit);
-      for(let i=0;i<16;i++){
-        c.rotate(.28+rand()*.24);
-        const length=(190+rand()*450)*through;
-        c.beginPath();c.moveTo(29,0);
-        for(let j=1;j<=64;j++){
-          const f=j/64,x=29+length*f;
-          const y=(rand()-.5)*(.088*x)+sin(19*f+time*23)*x*.024;
-          c.lineTo(x,y);
-        }
-        c.lineWidth=6;c.strokeStyle='#4641da22';c.stroke();
-        c.lineWidth=1.2;c.strokeStyle='#8b8aff88';c.stroke();
-      }
-      c.restore();
-    }
-    halo(c,0,0,size*3.8,'#86cfff',.23);
-    halo(c,0,0,size*1.6,'#80dfff',.9);
-    circle(c,0,0,size*.86,'#e6ffff');
-    halo(c,0,0,size*1.14,'#ffffff',1);
+  if(opening&&openingFrame){
+    const r=1.64*unit*20*opening/(distance+.045);
+    c.beginPath();c.moveTo(0,-r);c.lineTo(r,0);c.lineTo(0,r);c.lineTo(-r,0);c.closePath();
+    c.save();
+    c.shadowColor='#7adfff';c.shadowBlur=18*dpr;
+    c.strokeStyle='#c9faff';c.lineWidth=3*unit;c.globalAlpha=opening;
+    c.stroke();c.restore();
+    c.clip();
+    // The sky is a separate canvas underneath the transparent scene.
+    c.clearRect(-W/2,-H/2,W,H);
+    c.drawImage(openingFrame.canvas,-W/2,-H/2,W,H);
   }
   c.restore();
 }

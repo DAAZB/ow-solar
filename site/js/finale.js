@@ -67,7 +67,7 @@ const finale=(()=>{
       if(anchor)stop();
       return;
     }
-    if(!output)output=gainNode(backgroundBus,.85);
+    if(!output)output=gainNode(backgroundBus,1);
     if(seek||!anchor||anchor.speed!==sim.speed||Math.abs((sim.t-anchor.time)/sim.speed-(now-anchor.clock))>.12){
       stop();
       anchor={clock:now,time:sim.t,speed:sim.speed};
