@@ -41,6 +41,16 @@ const scene3D=(()=>{
       float d=distance(normalize(p.xy),vec2(cos(theta),sin(theta)));
       p.xy*=1.-.125*exp(-d*d*36.);
     }
+    // Even the quiet Sun keeps breathing: broad convection cells swell and
+    // relax across the photosphere throughout the long part of the loop.
+    if(flags.x==2. && time<=1240.){
+      vec3 n=normalize(p);
+      float swell=sin(dot(n,vec3(3.7,4.2,-5.1))+time*.62);
+      float counter=sin(dot(n,vec3(-6.1,5.4,2.8))-time*.47);
+      float rise=sin(dot(n,vec3(10.5,-7.2,8.3))+time*.83);
+      p*=1.+(.0065*swell+.0032*counter*swell+.0018*rise)*
+        (1.-smoothstep(1120.,1240.,time));
+    }
     if(flags.x==2. && time>1240.){
       float s=time-1320.;
       float instability=.009*smoothstep(-80.,0.,s)+.105*smoothstep(0.,6.,s);
@@ -133,14 +143,31 @@ const scene3D=(()=>{
     float emission=0.;
     if(kind==1)emission=1.;
     if(kind==2){
-      vec3 q=p*6.;
-      float u=clouds(q*.82+vec3(time*.032,0,0));
-      float f=clouds(q*1.89+u*3.-time*.04);
-      float field=.36*u+.64*f;
-      float patches=smoothstep(.31,.72,field);
-      vec3 fire=mix(vec3(1.,.334,.035),vec3(1.,.69,.086),patches);
-      fire+=.095*pow(limb,3.);
+      // Three depths of rolling convection. The slower warp bends whole
+      // cells into currents; faster billows climb through them and curl over
+      // into bright ridges, so motion reads as volume rather than a sliding
+      // texture even in a close-up.
+      float drift=time*.078;
+      vec3 q=p*5.2;
+      float warpA=clouds(q*.70+vec3(drift*.42,drift*.17,-drift*.31));
+      float warpB=clouds(q*.88+vec3(-drift*.36,drift*.24,drift*.29)+warpA*1.35);
+      float cells=clouds(q*1.52+vec3(warpA-.5,warpB-.5,0.)*2.65+
+        vec3(-drift*.44,drift*.24,drift*.16));
+      float billows=clouds(q*3.15-vec3(warpB-.5)*2.1+cells*1.6+
+        vec3(drift*.31,-drift*.21,-drift*.28));
+      float crests=clouds(q*6.4+billows*2.5+vec3(drift*.57,-drift*.37,drift*.19));
+      float field=.55*cells+.33*billows+.12*crests;
+      float veins=pow(clamp(1.-abs(2.*cells-1.),0.,1.),3.)*(.45+.55*billows);
+      float rolls=smoothstep(.25,.46,field);
+      float glow=smoothstep(.43,.66,field+.085*veins+.035*(crests-.5));
+      vec3 fire=mix(vec3(.64,.075,.006),vec3(.96,.22,.014),rolls);
+      fire=mix(fire,vec3(1.,.57,.042),glow);
+      fire=mix(fire,vec3(1.,.88,.31),smoothstep(.59,.79,field+.11*veins));
+      fire+=vec3(1.,.39,.028)*veins*(.10+.20*billows);
+      fire*=.84+.28*billows+.08*crests;
+      fire+=.105*pow(limb,3.);
       float age=smoothstep(600.,1260.,time);
+      float patches=smoothstep(.31,.72,field);
       vec3 giant=mix(vec3(.49,.026,.041),vec3(1.,.145,.051),patches);
       giant+=vec3(.14,.036,.014)*noise(q*6.+time*.11);
       base=mix(fire,giant,age);

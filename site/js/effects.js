@@ -259,25 +259,3 @@ function drawAxes(c){
   }
   c.restore();
 }
-function markTower(c){
-  const g=cycle.events.find(g=>g.tower),b=byId[sim.focus];
-  const white=sim.focus==='white',i=(g.id+(white?120:0))*16;
-  const poses=cycle.poses;
-  if(!poses[i+15])return;
-  // Project the same pivot as the vertex shader so the brackets follow
-  // the actual moving tower when the inspection camera is rotated.
-  const [u,v,w]=g.center;
-  const xyz=[0,1,2].map(j=>u*poses[i+j]+v*poses[i+4+j]+w*poses[i+8+j]+poses[i+12+j]);
-  const m=white?scene3D.cameraBasis(view.yaw+(options.orbitFocus?0:inspect.yaw),
-    .12+view.pitch+(options.orbitFocus?0:inspect.pitch),0):crustBasis();
-  const p=screenPoint(localPoint(b,m,...xyz));
-  if(!p.visible)return;
-  const r=clamp(g.bound*b.r*scale/p.w*hypot(poses[i],poses[i+1],poses[i+2])+7,14,112);
-  c.save();c.translate(p.sx,p.sy);
-  c.lineWidth=1.5;c.strokeStyle='#ffc183';
-  for(let j=0;j<4;j++){
-    const a=(j+.5)*TAU/4;
-    c.beginPath();c.arc(0,0,r,a-.24,a+.24);c.stroke();
-  }
-  c.restore();
-}

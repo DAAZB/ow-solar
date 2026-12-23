@@ -20,11 +20,17 @@ const signalscope=(()=>{
     ember:[96,264,300],rock:[128,312,320],sixth:[160,256,280],stranger:[192,256,296]
   };
   const discoveryKey='outerwilds.signalscope.discoveries';
-  const discoveries=new Set();
+  const locationKey='outerwilds.discoveries.locations';
+  const locationIds=['stranger'];
+  const discoveries=new Set(),locations=new Set();
   try{
     const saved=localStorage.getItem(discoveryKey)?.split(',')||[];
     for(const id of ids)if(saved.includes(id))discoveries.add(id);
   }catch{} // Some offline hosts disable local storage.
+  try{
+    const saved=localStorage.getItem(locationKey)?.split(',')||[];
+    for(const id of locationIds)if(saved.includes(id))locations.add(id);
+  }catch{}
   const reticle=$('reticle'),button=$('ensemble'),wave=$('waveform').getContext('2d');
   // Signal strength colour: white at rest, the screenshot text red as the
   // midpoint, and the screenshot ring green at full strength.
@@ -39,7 +45,8 @@ const signalscope=(()=>{
   trace.addColorStop(.5,'#ffdfad');trace.addColorStop(.83,'#ffaf65');trace.addColorStop(1,'#ffaf6500');
   let active=false,ensemble=false,tap=null;
   let score,output,analyser,voices;
-  let lastMoon,echoWorld,echo,listeningToEcho=false;
+  let lastMoon,echoWorld,echo,echoExpires=0;
+  const echoLifetime=6000;
   const glow=$('echo'),hint=$('signalHint');
   const markers=[$('discoveries'),$('signalList')].map(list=>ids.map(id=>{
     const marker=document.createElement('span');
@@ -64,11 +71,15 @@ const signalscope=(()=>{
     title.textContent=discoveries.size===ids.length?'Travelers’ encore':'Travelers';
     for(const list of markers)for(const marker of list){
       const id=marker.dataset.id,found=discoveries.has(id);
-      const name=found||travelers.includes(id)?tr(...players[id]):'???';
+      const secret=!travelers.includes(id),known=found||!secret;
+      const name=known?tr(...players[id]):'';
       marker.firstChild.textContent=name;
+      marker.hidden=secret&&!found;
       marker.classList.toggle('found',found);
-      marker.setAttribute('aria-label',name+' · '+(found?tr('已发现','Found'):tr('未发现','Undiscovered')));
+      if(marker.hidden)marker.removeAttribute('aria-label');
+      else marker.setAttribute('aria-label',name+' · '+(found?tr('已发现','Found'):tr('未发现','Undiscovered')));
     }
+    if(typeof syncDiscoveryState==='function')syncDiscoveryState();
   }
   function discover(id){
     if(!ids.includes(id)||discoveries.has(id))return;
@@ -76,30 +87,41 @@ const signalscope=(()=>{
     try{localStorage.setItem(discoveryKey,[...discoveries].join(','))}catch{}
     showUnlock();
   }
+  function discoverLocation(id){
+    if(!locationIds.includes(id)||locations.has(id))return;
+    locations.add(id);
+    try{localStorage.setItem(locationKey,[...locations].join(','))}catch{}
+    showUnlock();
+  }
   function resetDiscoveries(){
     if(ensemble)finishEnsemble();
     discoveries.clear();
-    try{localStorage.removeItem(discoveryKey)}catch{}
+    locations.clear();
+    try{localStorage.removeItem(discoveryKey);localStorage.removeItem(locationKey)}catch{}
     showUnlock();
   }
 
-  // Keep the first unanswered signal in world coordinates even if the
-  // Moon moves again before the receiver is switched on.
+  // Keep the sixth location in world coordinates. Every jump there leaves a
+  // fresh echo at the Moon's previous position, even after Solanum is found.
   function observeMoon(q){
     if(q){
       lastMoon=unproject(q.original||q);
-      if(discoveries.has('sixth')&&!listeningToEcho)echoWorld=null;
-    }else if(lastMoon&&sim.moon===5){
-      echoWorld??=lastMoon;
+      echoWorld=null;echoExpires=0;
+    }else if(sim.moon===5&&lastMoon){
+      echoWorld=lastMoon;echoExpires=performance.now()+echoLifetime;
       lastMoon=null;
+    }else if(sim.moon!==5){
+      echoWorld=null;echoExpires=0;lastMoon=null;
     }
     echo=echoWorld&&screenPoint(inView(project(...echoWorld)));
     if(echo)echo.sr=14;
   }
   function updateGuide(){
-    const show=!discoveries.has('sixth')&&available('sixth');
+    // The glow is only a transient trace; the signal itself stays at this
+    // spot for as long as the Moon remains in the sixth location.
+    const show=echoWorld&&performance.now()<echoExpires&&available('sixth');
     glow.toggleAttribute('hidden',!show);
-    hint.toggleAttribute('hidden',!show||active);
+    hint.toggleAttribute('hidden',!show||active||discoveries.has('sixth'));
     if(show)glow.style.transform='translate('+echo.sx+'px,'+echo.sy+'px) translate(-50%,-50%)';
   }
   function sourcePoint(id){
@@ -232,13 +254,14 @@ const signalscope=(()=>{
   function update(){
     if(button.disabled!==finale.active)button.disabled=finale.active;
     updateGuide();
-    listeningToEcho=false;
     if(!active&&!ensemble)return;
     const scanning=active&&!ensemble&&!finale.active;
     // Read the normal map state without capturing clicks or changing focus.
     const cursor=pointer||tap;
     const x=cursor?.x??W*.5,y=cursor?.y??H*.5;
     const range=max(36,min(W,H)*.09);
+    // At a distant overview the beam hears the five-explorer chorus; aiming
+    // directly at the sixth location still works up close and before discovery.
     const onEcho=scanning&&cursor&&available('sixth')&&hypot(x-echo.sx,y-echo.sy)<=echo.sr&&
       (view.z>=.4||sim.focus||!discoveries.has('sixth'));
     const wide=onEcho?0:1-smooth(.13,.4,view.z);
@@ -270,7 +293,6 @@ const signalscope=(()=>{
       total+=levels[id]-previous;peak=max(peak,level);
     }
     if(onEcho)identified='sixth';
-    listeningToEcho=identified==='sixth'&&sim.moon!==5;
     if(identified)discover(identified);
     if(voices&&!ensemble)for(const id of ids){
       const voice=voices[id];
@@ -298,5 +320,6 @@ const signalscope=(()=>{
     drawWave();
   }
   return {get active(){return active},get enabled(){return active||ensemble},
-    toggle,update,available,observeMoon,toggleEnsemble,showUnlock,resetDiscoveries};
+    toggle,update,available,observeMoon,toggleEnsemble,showUnlock,resetDiscoveries,discoverLocation,
+    hasDiscovered:id=>discoveries.has(id),hasLocation:id=>locations.has(id)};
 })();

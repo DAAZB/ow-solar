@@ -68,11 +68,8 @@ i { width:1px; height:1.6rem; background:#dcedfa47; margin:0 .65rem }
   #echo::after { animation:echoPulse 2.5s ease-out infinite }
   @keyframes echoPulse { to { opacity:0; transform:scale(1.9) } }
 }
-#signalHint { color:#ecddff; font-size:.92rem; letter-spacing:.04em; white-space:nowrap;
-  gap:.65rem; padding:.4rem .95rem; border:1px solid #cdb5ff85; border-radius:2rem; background:#130e21ed }
-#signalHint:hover { border-color:#e1caff; box-shadow:0 0 1rem #ba86ff45 }
-#signalHint kbd { font:inherit; font-size:.8em; border:1px solid #c1a2e0a6; border-radius:.25em; padding:0 .36em }
-@media (pointer:coarse) { #signalHint kbd { display:none } }
+#signalHint { color:#ecddff; font-size:.92rem; letter-spacing:.08em; white-space:nowrap; pointer-events:none;
+  text-shadow:0 1px 4px #000,0 0 12px #6f45b5cc }
 #discoveries { display:flex; align-items:center; gap:.9em; font-size:.8rem; text-shadow:0 1px 4px #000,0 0 8px #000 }
 #catalog h3 { border-top:1px solid #ffffff26; margin:1.15rem 0 .8rem; padding-top:1rem; font-size:.94rem }
 #signalList { display:grid; grid-template-columns:1fr 1fr; gap:.55rem; font-size:.86rem }

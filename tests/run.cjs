@@ -5,7 +5,7 @@
 // - serves site/ from a tiny static HTTP server on an ephemeral loopback port
 // - launches headless Chromium (bundled, PLAYWRIGHT_CHANNEL or msedge/chrome fallbacks)
 // - runs the regression sections in order and prints a PASS/FAIL summary
-// - `--smoke` runs only the CI smoke set (A, B, I, K); default is the full A–R suite
+// - `--smoke` runs only the CI smoke set (A, B, I, K); default is the full A–T suite
 // - exits non-zero on failure and always closes the browser and server
 // - never writes screenshots or report artifacts
 
@@ -209,7 +209,7 @@ async function settle(page, focus) {
 async function ready(page) {
   await page.waitForFunction(() => {
     if (typeof scene3D === 'undefined' || typeof frozenKey === 'undefined' || typeof sim === 'undefined') return false;
-    if (document.querySelectorAll('#entries button').length !== 15) return false;
+    if (document.querySelectorAll('#entries button').length !== 14) return false;
     return sim.paused === true;
   }, null, { timeout: 30000 });
   await converge(page, null);
@@ -498,7 +498,7 @@ async function main() {
       }, HARD_TIMEOUT_MS);
       if (typeof hardTimer.unref === 'function') hardTimer.unref();
       const base = serverInfo.base;
-      console.log('测试范围: ' + (ONLY.length ? '仅 ' + ONLY.join('、') + '（OW_ONLY）' : SMOKE ? '精简 smoke（A、B、I、K）' : '完整（A–R）'));
+      console.log('测试范围: ' + (ONLY.length ? '仅 ' + ONLY.join('、') + '（OW_ONLY）' : SMOKE ? '精简 smoke（A、B、I、K）' : '完整（A–T）'));
 
       const local = await openPage(browser);
       try {
@@ -511,7 +511,7 @@ async function main() {
           await ready(page);
         }
 
-        if (enabled('A')) await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、16 脚本顺序、无桌面宿主残留与 75726c3/bc7e3cd 默认值与发现标记 DOM', async () => {
+        if (enabled('A')) await step('A. 站点入口：同源、无错误、proxyData 15 项、WebGL、16 脚本顺序、无桌面宿主残留与 c12dfca/f4758e9 默认值、14 项目录与发现标记 DOM', async () => {
           await page.goto(base + '/', { waitUntil: 'load' });
           await ready(page);
           assert.equal(await page.evaluate(() => typeof proxyData), 'object');
@@ -519,8 +519,9 @@ async function main() {
           assert.equal(await page.evaluate(() => Object.keys(proxyData).includes('scout')), true);
           assert.equal(await page.evaluate(() => models.deep.length > 0), true);
           assert.equal(await page.evaluate(() => scene3D.accelerated), true);
-          assert.equal(await page.evaluate(() => document.getElementById('entries').children.length), 15);
-          assert.equal(await page.evaluate(() => document.querySelectorAll('#entries button').length), 15);
+          assert.equal(await page.evaluate(() => document.getElementById('entries').children.length), 14, '陌生者号未发现前目录只有 14 项');
+          assert.equal(await page.evaluate(() => document.querySelectorAll('#entries button').length), 14);
+          assert.equal(await page.locator('#entries [data-id="stranger"]').count(), 0, '未发现时目录不含陌生者号');
           assert.equal(await page.evaluate(() => typeof desktop === 'undefined' && !('sleeping' in sim)), true);
           assert.equal(await page.evaluate(() => sim.paused), true);
           assert.equal(await page.evaluate(() => options.realScale && $('realScale').checked), true);
@@ -541,17 +542,33 @@ async function main() {
             hideMarksOption: 'hideMarks' in options, ensembleHidden: $('ensemble').hidden,
             signalCount: document.querySelectorAll('#signal').length,
             signalHintHidden: $('signalHint').hidden,
-            signalHintText: $('signalHint').querySelector('span').textContent,
+            signalHintText: $('signalHint').textContent,
+            signalHintTag: $('signalHint').tagName,
+            signalHintRole: $('signalHint').getAttribute('role'),
+            signalHintOnclick: $('signalHint').onclick === null,
+            signalHintControls: $('signalHint').querySelectorAll('button,kbd,svg').length,
+            signalHintPointer: getComputedStyle($('signalHint')).pointerEvents,
             echoHidden: $('echo').hidden,
             discoveries: $('discoveries').children.length,
             signalList: $('signalList').children.length,
             secretMarks: $('discoveries').querySelectorAll('.voice.secret').length,
+            secretHidden: [...$('discoveries').querySelectorAll('.voice.secret')].filter(node => node.hidden).length,
+            secretText: [...$('discoveries').querySelectorAll('.voice.secret')].map(node => node.textContent).join('|'),
+            visibleVoices: [...$('discoveries').querySelectorAll('.voice')].filter(node => !node.hidden).length,
             foundMarks: $('signalList').querySelectorAll('.voice.found').length,
             reticleCircle: !!$('reticle').querySelector('circle'),
             reticleColor: getComputedStyle($('reticle')).color,
             resetDiscoveries: !!$('resetDiscoveries'),
             notice: !!$('notice'),
             overviewMode: typeof homeView === 'object' && typeof overview === 'object',
+            towerJumpCount: document.querySelectorAll('#towerJump').length,
+            eventJumpPresent: !!$('eventJump'),
+            eventInfoHasTower: $('eventInfo').innerHTML.includes('towerJump'),
+            followTower: 'followTower' in sim,
+            markTower: typeof markTower === 'undefined',
+            atlasHasDeepSignal: $('atlas').textContent.includes('深空信号'),
+            anomalyLabel: names.get('stranger').textContent,
+            hasLocationApi: typeof signalscope.hasLocation === 'function' && typeof signalscope.hasDiscovered === 'function',
           })), {
             language: 'zh-CN', htmlLang: 'zh-CN', picker: 'zh-CN', poles: false, polesChecked: false,
             focusFront: false, focusFrontChecked: false, autoHide: true, autoHideChecked: true,
@@ -559,16 +576,21 @@ async function main() {
             soundLabel: '关闭所有声音', scopePressed: 'false', ensemblePressed: 'false', receiverHidden: true,
             identified: '', waveform: 'CANVAS:512x96', ensembleText: 'Travelers',
             hideMarks: false, hideMarksChecked: false, hideMarksOption: true, ensembleHidden: true,
-            signalCount: 0, signalHintHidden: true, signalHintText: '未识别的信号', echoHidden: true,
-            discoveries: 7, signalList: 7, secretMarks: 2, foundMarks: 0,
-            reticleCircle: true, reticleColor: 'rgb(255, 255, 255)', resetDiscoveries: true,
-            notice: true, overviewMode: true,
+            signalCount: 0, signalHintHidden: true, signalHintText: '未识别的信号', signalHintTag: 'DIV',
+            signalHintRole: 'status', signalHintOnclick: true, signalHintControls: 0, signalHintPointer: 'none',
+            echoHidden: true, discoveries: 7, signalList: 7, secretMarks: 2, secretHidden: 2, secretText: '|',
+            visibleVoices: 5, foundMarks: 0, reticleCircle: true, reticleColor: 'rgb(255, 255, 255)',
+            resetDiscoveries: true, notice: true, overviewMode: true,
+            towerJumpCount: 0, eventJumpPresent: true, eventInfoHasTower: false, followTower: false,
+            markTower: true, atlasHasDeepSignal: false, anomalyLabel: '遮日异常', hasLocationApi: true,
           });
           assert.equal(await page.evaluate(() => $('scope').closest('nav') !== null && $('ensemble').closest('nav') !== null &&
             $('scopeHelp').hidden && $('scope').getAttribute('aria-keyshortcuts') === 'S' &&
             $('discoveries').children[0].dataset.id === 'ember' && $('discoveries').children[6].dataset.id === 'stranger' &&
             $('discoveries').children[6].classList.contains('secret') && $('discoveries').children[0].textContent === '切特' &&
-            $('discoveries').children[5].textContent === '???' && $('signalList').children[0].textContent === '切特'), true);
+            $('discoveries').children[5].hidden && $('discoveries').children[6].hidden &&
+            $('discoveries').children[5].textContent === '' && $('discoveries').children[6].textContent === '' &&
+            $('signalList').children[0].textContent === '切特' && !$('signalList').innerText.includes('???')), true);
           assert.deepEqual(await page.evaluate(() => [...document.scripts].map(script => script.getAttribute('src'))), SCRIPT_ORDER);
           assert.equal(await page.evaluate(() => Object.keys(bodiesInfo).every(id => bodiesInfo[id].length === 4 && bodiesInfo[id][1] && bodiesInfo[id][3])), true);
           assert.equal(await page.evaluate(() => twinInfo.ash.length === 4 && twinInfo.ember.length === 4 && anomaly.length === 4 && scoutInfo.length === 4), true);
@@ -577,7 +599,7 @@ async function main() {
           expectRequested(state, LOCAL_ASSETS);
         });
 
-        if (enabled('B')) await step('B. 深空卫星：40.0°、真实比例读数、异常影像跳转、信标遮挡', async () => {
+        if (enabled('B')) await step('B. 深空卫星：40.0°、真实比例读数、信标遮挡与移除异常影像快捷跳转', async () => {
           await resetState(page, { t: 0, moon: 3 });
           await focusFromAtlas(page, '深空卫星');
           await settle(page, 'deep');
@@ -595,8 +617,14 @@ async function main() {
           assert.match(await page.textContent('#readings'), /26,000 m/);
           assert.match(await page.textContent('#readings'), /1317\.08/);
           assert.equal(await page.evaluate(() => options.realScale), true);
-          await page.click('#eventJump');
-          await page.waitForFunction(() => sim.focus === 'stranger' && sim.paused === true && sim.t === 201.279, null, { timeout: 30000 });
+          // f4758e9: the deep-space anomaly shortcut is gone; the eclipse is
+          // reached directly, keeping the current time and paused state.
+          assert.equal(await page.locator('#eventJump').isHidden(), true, '深空卫星不应再显示查看异常影像按钮');
+          assert.equal((await page.locator('#eventInfo').innerText()).includes('查看异常影像'), false);
+          assert.match(await page.textContent('#eventText'), /轨道角度/);
+          await page.evaluate(() => focusBody('stranger'));
+          await page.waitForFunction(() => sim.focus === 'stranger' && sim.paused === true && sim.t === 201.279 &&
+            !!frozenKey && frozenKey.split('|')[2] === 'stranger', null, { timeout: 30000 });
           const jumped = await page.evaluate(() => ({ focus: sim.focus, paused: sim.paused, t: sim.t }));
           assert.equal(jumped.focus, 'stranger');
           assert.equal(jumped.paused, true);
@@ -727,25 +755,40 @@ async function main() {
           assert(glow.every(n => n > 25), 'WebGL 探测器缺少紫色光晕: ' + JSON.stringify(glow));
         });
 
-        if (enabled('F')) await step('F. 陌生者号：阴影/索引聚焦、靠近、环内切换与重置（#signal 已删除）', async () => {
+        if (enabled('F')) await step('F. 陌生者号：阴影点击进入、遮日异常→陌生者号、靠近后进入目录、环内切换与重置（#signal 已删除）', async () => {
           await resetState(page, { t: 0, settle: false });
           assert.equal(await page.locator('#signal').count(), 0, '#signal 按钮应已删除');
-          await page.click('#atlas');
-          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
-          await page.click('#entries [data-id="stranger"]');
-          await page.waitForFunction(() => sim.focus === 'stranger' && $('detail').hidden === false &&
-            !$('approach').hidden && $('catalog').hidden === true, null, { timeout: 30000 });
-          await page.waitForFunction(() => !!frozenKey && frozenKey.split('|')[2] === 'stranger', null, { timeout: 30000 });
+          assert.equal(await page.locator('#entries button').count(), 14, '初始目录只有 14 项');
+          assert.equal(await page.locator('#entries [data-id="stranger"]').count(), 0, '未发现时目录不含陌生者号');
+          assert.equal(await page.evaluate(() => names.get('stranger').textContent), '遮日异常');
+          // Before discovery the eclipse is entered by clicking the shadow on the Sun.
+          await page.evaluate(() => {
+            setOption('labels', false);
+            goal.yaw = strangerYaw; goal.pitch = Math.asin(strangerTilt) - Math.asin(base);
+            Object.assign(view, goal); frozenKey = '';
+          });
+          await page.waitForFunction(() => !sim.focus && !!frozenKey && frozenKey.split('|')[2] === '', null, { timeout: 30000 });
+          assert.equal(await page.evaluate(() => hit(byId.sun.sx, byId.sun.sy, true)), 'stranger', '日面中心应优先命中遮日阴影');
+          await page.mouse.click(...await page.evaluate(() => [byId.sun.sx, byId.sun.sy]));
+          await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey && frozenKey.split('|')[2] === 'stranger', null, { timeout: 30000 });
+          await page.waitForFunction(() => !$('detail').hidden && $('detail').querySelector('h2').textContent === '遮日异常' && !$('approach').hidden, null, { timeout: 30000 });
           // The eclipse sits on the Sun's map position (the old direct-button check).
           assert.equal(await page.evaluate(() => Math.hypot(byId.stranger.x, byId.stranger.y) < 1), true, '遮挡异常应落在太阳位置');
           assert.equal(await page.evaluate(() => sim.inside), false);
           assert.equal(await page.evaluate(() => sim.interior), false);
           assert.equal(await page.evaluate(() => $('interior').hidden), true);
+          assert.equal(await page.evaluate(() => !signalscope.hasLocation('stranger') && !signalscope.hasDiscovered('stranger')), true);
           await page.click('#approach');
           await page.waitForFunction(() => sim.inside === true && sim.focus === 'stranger' &&
             $('approach').hidden === true && $('interior').hidden === false &&
-            $('interior').textContent === '查看环内', null, { timeout: 30000 });
+            $('interior').textContent === '查看环内' && $('detail').querySelector('h2').textContent === '陌生者号' && !!frozenKey, null, { timeout: 30000 });
           assert.equal(await page.evaluate(() => sim.interior), false);
+          // Approaching records only the Stranger's location, never the Prisoner's music.
+          assert.equal(await page.evaluate(() => localStorage.getItem('outerwilds.discoveries.locations')), 'stranger');
+          assert.equal(await page.evaluate(() => localStorage.getItem('outerwilds.signalscope.discoveries')), null);
+          assert.equal(await page.evaluate(() => signalscope.hasLocation('stranger') && !signalscope.hasDiscovered('stranger')), true);
+          assert.equal(await page.evaluate(() => names.get('stranger').textContent), '陌生者号');
+          assert.equal(await page.isVisible('#signalList [data-id="stranger"]'), false, '位置发现不应解锁幽禁者音乐标记');
           await page.click('#interior');
           await page.waitForFunction(() => sim.interior === true && sim.focus === 'stranger' && sim.inside === true &&
             $('interior').textContent === '查看外壳', null, { timeout: 30000 });
@@ -756,6 +799,14 @@ async function main() {
           await page.waitForFunction(() => sim.focus === null && sim.inside === false && sim.interior === false &&
             $('detail').hidden === true, null, { timeout: 30000 });
           assert.equal(await page.evaluate(() => sim.inside), false);
+          // After the visit the Stranger is listed in the catalog under its real name.
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          assert.equal(await page.locator('#entries [data-id="stranger"]').count(), 1, '靠近后陌生者号应进入目录');
+          assert.equal(await page.locator('#entries button').count(), 15);
+          assert.equal((await page.locator('#entries [data-id="stranger"]').innerText()).trim(), '陌生者号');
+          await page.click('#atlas');
+          await page.waitForFunction(() => $('catalog').hidden, null, { timeout: 30000 });
         });
 
         if (enabled('G')) await step('G. 量子卫星：拍照/眨眼保持，收起后离开并换位', async () => {
@@ -1237,11 +1288,11 @@ async function main() {
           await page.goto(base + '/', { waitUntil: 'load' });
           await page.waitForFunction(() => {
             if (typeof scene3D === 'undefined' || typeof frozenKey === 'undefined' || typeof sim === 'undefined') return false;
-            if (document.querySelectorAll('#entries button').length !== 15) return false;
+            if (document.querySelectorAll('#entries button').length !== 14) return false;
             return frozenKey !== '' && sim.paused === true && scene3D.accelerated === false;
           }, null, { timeout: 30000 });
           assert.equal(await page.evaluate(() => scene3D.accelerated), false);
-          assert.equal(await page.evaluate(() => document.getElementById('entries').children.length), 15);
+          assert.equal(await page.evaluate(() => document.getElementById('entries').children.length), 14);
           assert.equal(await page.evaluate(() => Object.keys(proxyData).length), 15);
           assert.equal(await page.evaluate(() => sim.paused), true);
           assert.equal(await page.evaluate(() => options.language === 'zh-CN' && options.poles === false && options.focusFront === false), true);
@@ -1555,7 +1606,7 @@ async function main() {
             expectRequested(state, LOCAL_ASSETS);
           });
 
-          if (enabled('M')) await step('M. 隐藏信号、发现持久化与七人 encore：量子卫星照片/眨眼、#echo/#signalHint 引导、陌生者号、两种发现顺序、合奏编排 cues、发现门槛、localStorage、七声部与手机布局', async () => {
+          if (enabled('M')) await step('M. 隐藏信号、发现持久化与七人 encore：量子卫星照片/眨眼、#echo 六秒光晕与纯文字 #signalHint、陌生者号、两种发现顺序、合奏编排 cues、发现门槛、localStorage、七声部与手机布局', async () => {
             await page.addInitScript(() => {
               window.stems = [];
               const connect = AudioNode.prototype.connect;
@@ -1614,19 +1665,26 @@ async function main() {
             await blinkTo(true);
             assert(await page.evaluate(() => !byId.quantum && signalscope.available('sixth')));
             await page.waitForSelector('#signalHint');
-            assert.equal(await page.textContent('#signalHint span'), '未识别的信号');
+            assert.equal(await page.evaluate(() => $('signalHint').tagName), 'DIV');
+            assert.equal(await page.textContent('#signalHint'), '未识别的信号');
+            assert.equal(await page.evaluate(() => $('signalHint').onclick), null);
+            assert.equal(await page.evaluate(() => $('signalHint').querySelectorAll('button,kbd,svg').length), 0);
+            assert.equal(await page.evaluate(() => getComputedStyle($('signalHint')).pointerEvents), 'none');
             const glow = await page.locator('#echo').boundingBox();
             assert(Math.hypot(glow.x + glow.width / 2 - q[0], glow.y + glow.height / 2 - q[1]) < 1, '#echo 应位于第六位置');
-            await page.click('#signalHint');
+            // The hint is plain text; the toolbar button still opens the receiver.
+            await page.click('#scope');
             await page.waitForFunction(() => stems.length === 14 && $('signalHint').hidden, null, { timeout: 300000 });
             await page.mouse.move(...q);
             await found('sixth');
-            await page.waitForFunction(() => !sim.focus && $('echo').hidden && stems[12].gain.value > .4, null, { timeout: 30000 });
+            await page.waitForFunction(() => !sim.focus && stems[12].gain.value > .4, null, { timeout: 30000 });
+            assert.equal(await page.isVisible('#echo'), true, '已发现后光晕在 6 秒内仍应可见（只是不再显示文字提示）');
             assert.equal(await page.textContent('#identified'), '已识别的信号：所莱内姆');
             assert.equal(await title(), 'Travelers');
             await blinkTo(false);
-            await page.waitForFunction(() => stems[12].gain.value < .001, null, { timeout: 30000 });
-            await choose('stranger');
+            await page.waitForFunction(() => stems[12].gain.value < .001 && $('echo').hidden, null, { timeout: 30000 });
+            // The Stranger is not in the catalog before discovery; focus it directly.
+            await page.evaluate(() => focusBody('stranger'));
             await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey, null, { timeout: 30000 });
             await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
             await page.waitForFunction(() => stems[13].gain.value > .16, null, { timeout: 30000 });
@@ -1694,12 +1752,16 @@ async function main() {
             // Second discovery order: the five explorers, the Prisoner, then the sixth location.
             await page.setViewportSize({ width: 1280, height: 720 });
             await page.waitForFunction(() => W === 1280 && H === 720 && !turned, null, { timeout: 30000 });
-            await page.evaluate(() => localStorage.removeItem('outerwilds.signalscope.discoveries'));
+            await page.evaluate(() => {
+              localStorage.removeItem('outerwilds.signalscope.discoveries');
+              localStorage.removeItem('outerwilds.discoveries.locations');
+            });
             assert.equal(await title(), 'Travelers’ encore'); // in-memory discoveries survive until the reload
             await openScope();
             assert.equal(await title(), 'Travelers');
             await findTravelers();
-            await choose('stranger');
+            await page.evaluate(() => focusBody('stranger'));
+            await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey, null, { timeout: 30000 });
             await page.click('#approach');
             await page.waitForFunction(() => sim.inside && !!frozenKey, null, { timeout: 30000 });
             await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
@@ -1732,7 +1794,10 @@ async function main() {
           });
 
           if (enabled('N')) await step('N. 循环尾声与声音控制：默认开启、总静音、End Times 87.5s cue/offset、背景/音乐双音量、环境音 0.02 与 3 秒淡出、暂停/倍速/跳回、超新星 cue 重叠、需五位发现才启用合奏、面具后直接下一轮与恢复', async () => {
-            await page.evaluate(() => localStorage.removeItem('outerwilds.signalscope.discoveries'));
+            await page.evaluate(() => {
+              localStorage.removeItem('outerwilds.signalscope.discoveries');
+              localStorage.removeItem('outerwilds.discoveries.locations');
+            });
             await page.reload();
             await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
             await page.evaluate(() => setOption('autoHide', false));
@@ -2214,6 +2279,316 @@ async function main() {
           expectRequested(state, LOCAL_ASSETS);
         } finally {
           await config.context.close().catch(() => {});
+        }
+      });
+
+      if (enabled('S')) await step('S. 剧透与发现状态：陌生者号位置/幽禁者音乐两把 key、14→15 项目录、隐藏 secret 标记、signalHint 纯文字、每次到达 6 秒光晕、消失后仍可收听、重置与移除追踪', async () => {
+        const audit = await openPage(browser);
+        try {
+          const page = audit.page;
+          const state = audit.state;
+          await page.addInitScript(() => {
+            window.stems = [];
+            const connect = AudioNode.prototype.connect;
+            AudioNode.prototype.connect = function (node, ...rest) {
+              if (this instanceof AudioBufferSourceNode) stems.push({ source: this, gain: node.gain });
+              return connect.call(this, node, ...rest);
+            };
+          });
+          await page.goto(base + '/', { waitUntil: 'load' });
+          await ready(page);
+          const point = id => page.evaluate(id => [byId[id].sx, byId[id].sy], id);
+          const label = id => page.locator('#entries [data-id="' + id + '"]');
+          const musicKey = 'outerwilds.signalscope.discoveries', locationKey = 'outerwilds.discoveries.locations';
+          await page.evaluate(() => {
+            sim.paused = true; sim.t = 0; reset(); pauseState();
+            setOption('autoHide', false); setOption('labels', true); setOption('realScale', true);
+          });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(([music, locations]) => {
+            try { localStorage.removeItem(music); localStorage.removeItem(locations); } catch {}
+          }, [musicKey, locationKey]);
+          await page.reload();
+          await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; pauseState(); setOption('autoHide', false); });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+
+          // 1. Stranger starts hidden from the catalog and has a persistent discovery state.
+          assert.equal(await label('stranger').count(), 0);
+          assert.equal(await page.locator('#entries button').count(), 14);
+          assert(!(await page.locator('#atlas').innerText()).includes('深空信号'));
+          assert.equal(await page.locator('#signalList [data-id=stranger].found').count(), 0);
+          // Undiscovered secret players show neither a question mark nor a placeholder marker.
+          for (const list of ['#discoveries', '#signalList']) for (const id of ['sixth', 'stranger']) {
+            const marker = page.locator(list + ' [data-id="' + id + '"]');
+            assert.equal(await marker.evaluate(el => el.hidden), true);
+            assert.equal(await marker.textContent(), '');
+          }
+          for (const list of ['#discoveries', '#signalList']) {
+            assert.equal(await page.locator(list + ' .voice').evaluateAll(nodes => nodes.filter(node => !node.hidden).length), 5);
+            assert(!(await page.locator(list).innerText()).includes('???'));
+          }
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          await page.click('#atlas');
+          await page.waitForFunction(() => $('catalog').hidden, null, { timeout: 30000 });
+          // Deep Space Satellite no longer offers the anomaly shortcut.
+          await page.evaluate(() => focusBody('deep'));
+          await page.waitForFunction(() => sim.focus === 'deep' && !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.locator('#eventJump').isVisible(), false);
+          assert.equal((await page.locator('#eventInfo').innerText()).includes('查看异常影像'), false);
+          assert.match(await page.textContent('#eventText'), /轨道角度/);
+          // White Hole Station no longer offers tower tracking.
+          await page.evaluate(() => focusBody('white'));
+          await page.waitForFunction(() => sim.focus === 'white' && !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.locator('#towerJump').count(), 0);
+          // Brittle Hollow has no tower shortcut or marker either, and never auto-follows.
+          await page.evaluate(() => focusBody('brittle'));
+          await page.waitForFunction(() => sim.focus === 'brittle' && !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.locator('#towerJump').count(), 0);
+          assert.equal(await page.evaluate(() => !('followTower' in sim) && typeof markTower === 'undefined'), true);
+          await page.evaluate(() => { sim.t = cycle.events.find(g => g.tower).arrival + 1; frozenKey = ''; });
+          await page.waitForFunction(() => !!frozenKey && sim.t > 900, null, { timeout: 30000 });
+          assert.equal(await page.evaluate(() => sim.focus), 'brittle');
+          // Approach discovers the Stranger's location only, never the Prisoner's music.
+          await page.evaluate(() => { reset(); setOption('realScale', false); });
+          await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(() => focusBody('stranger'));
+          await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey, null, { timeout: 30000 });
+          assert.equal(await page.textContent('#detail h2'), '遮日异常');
+          assert.equal(await page.locator('#approach').isVisible(), true);
+          assert.equal(await page.locator('#signalList [data-id=stranger].found').count(), 0);
+          await page.click('#approach');
+          await page.waitForFunction(() => sim.inside && !!frozenKey && frozenKey.split('|')[5] === 'true', null, { timeout: 30000 });
+          assert.equal(await page.textContent('#detail h2'), '陌生者号');
+          assert.equal(await page.evaluate(key => localStorage.getItem(key), locationKey), 'stranger');
+          assert.equal(await page.evaluate(key => localStorage.getItem(key), musicKey), null);
+          assert.equal(await page.evaluate(() => signalscope.hasLocation('stranger') && !signalscope.hasDiscovered('stranger')), true);
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), true);
+          assert.equal(await page.locator('#discoveries [data-id=stranger]').evaluate(el => el.hidden), true);
+          assert.equal(await page.locator('#discoveries [data-id=stranger].found').count(), 0);
+          assert.equal(await page.evaluate(() => names.get('stranger').textContent), '陌生者号');
+          await page.evaluate(() => reset());
+          await page.waitForFunction(() => !sim.focus && !!frozenKey, null, { timeout: 30000 });
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          assert.equal(await label('stranger').count(), 1);
+          assert.equal((await label('stranger').innerText()).trim(), '陌生者号');
+          await page.click('#atlas');
+          await page.waitForFunction(() => $('catalog').hidden, null, { timeout: 30000 });
+          // Restarting the loop keeps it discovered.
+          await page.evaluate(() => { restartLoop(); sim.t = 0; sim.paused = true; pauseState(); });
+          await page.waitForFunction(() => !!frozenKey && sim.t === 0, null, { timeout: 30000 });
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          assert.equal(await label('stranger').count(), 1);
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), true);
+          await page.click('#atlas');
+          await page.waitForFunction(() => $('catalog').hidden, null, { timeout: 30000 });
+          // Language switch updates the known name and survives reload.
+          await page.evaluate(() => setOption('language', 'en'));
+          assert.equal((await label('stranger').innerText()).trim(), 'The Stranger');
+          await page.evaluate(() => setOption('language', 'zh-CN'));
+          await page.reload();
+          await page.waitForFunction(() => sim.paused && !!frozenKey, null, { timeout: 30000 });
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; pauseState(); setOption('autoHide', false); });
+          await page.waitForFunction(() => !!frozenKey, null, { timeout: 30000 });
+          await page.click('#atlas');
+          await page.waitForFunction(() => !$('catalog').hidden, null, { timeout: 30000 });
+          assert.equal(await label('stranger').count(), 1);
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), true);
+          await page.click('#atlas');
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.click('#resetDiscoveries');
+          assert.equal(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)).join('|'), [musicKey, locationKey]), '|');
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), true);
+          assert.equal(await page.evaluate(() => document.querySelectorAll('#entries [data-id=stranger]').length), 0);
+          assert.equal(await page.evaluate(() => names.get('stranger').textContent), '遮日异常');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          // The Prisoner is recorded only while the signalscope is active inside the Stranger.
+          await page.evaluate(() => focusBody('stranger'));
+          await page.waitForFunction(() => sim.focus === 'stranger' && !!frozenKey, null, { timeout: 30000 });
+          await page.click('#approach');
+          await page.waitForFunction(() => sim.inside && !!frozenKey && frozenKey.split('|')[5] === 'true', null, { timeout: 30000 });
+          assert.equal(await page.evaluate(key => localStorage.getItem(key), locationKey), 'stranger');
+          assert.equal(await page.evaluate(key => localStorage.getItem(key), musicKey), null);
+          assert.equal(await page.locator('#discoveries [data-id=stranger]').evaluate(el => el.hidden), true);
+          await page.click('#scope');
+          await page.waitForFunction(() => stems.length === 7 && audio.state === 'running', null, { timeout: 300000 });
+          await page.mouse.move(...await page.evaluate(() => [byId.stranger.sx, byId.stranger.sy]));
+          await page.waitForFunction(([key]) => localStorage.getItem(key)?.split(',').includes('stranger'), [musicKey], { timeout: 30000 });
+          await page.waitForFunction(() => $('identified').textContent === '已识别的信号：幽禁者', null, { timeout: 30000 });
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), false);
+          assert.equal(await page.locator('#signalList [data-id=stranger]').textContent(), '幽禁者');
+          assert.equal(await page.locator('#discoveries [data-id=stranger]').evaluate(el => el.hidden), false);
+          assert.equal(await page.locator('#discoveries [data-id=stranger]').textContent(), '幽禁者');
+          assert.equal(await page.evaluate(() => signalscope.hasLocation('stranger') && signalscope.hasDiscovered('stranger')), true);
+          await page.click('#scope');
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.click('#resetDiscoveries');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          assert.equal(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)).join('|'), [musicKey, locationKey]), '|');
+          assert.equal(await page.locator('#signalList [data-id=stranger]').evaluate(el => el.hidden), true);
+          assert.equal(await page.locator('#discoveries [data-id=stranger]').evaluate(el => el.hidden), true);
+
+          // 2. Solanum echo: plain text, six seconds, always returns, permanent reception.
+          await page.reload();
+          await page.evaluate(() => { sim.paused = true; sim.t = 0; sim.moon = 3; reset(); pauseState(); setOption('autoHide', false); });
+          await page.waitForFunction(() => !!frozenKey && !!byId.quantum, null, { timeout: 30000 });
+          const blinkTo = async sixth => {
+            await page.evaluate(sixth => {
+              const old = Math.random;
+              Math.random = () => sixth ? .9999 : 0;
+              blink();
+              setTimeout(() => { Math.random = old; }, 320);
+            }, sixth);
+            await page.waitForFunction(sixth => (sim.moon === 5) === sixth && !$('shutter').classList.contains('shut') && !!frozenKey, sixth, { timeout: 30000 });
+          };
+          const first = await point('quantum');
+          await blinkTo(true);
+          await page.waitForFunction(() => !$('echo').hidden, null, { timeout: 30000 });
+          const glow = await page.locator('#echo').boundingBox();
+          assert(Math.hypot(glow.x + glow.width / 2 - first[0], glow.y + glow.height / 2 - first[1]) < 1);
+          assert.equal(await page.evaluate(() => $('signalHint').tagName), 'DIV');
+          assert.equal(await page.evaluate(() => $('signalHint').onclick), null);
+          assert.equal(await page.evaluate(() => $('signalHint').querySelectorAll('button,kbd,svg').length), 0);
+          assert.equal(await page.textContent('#signalHint'), '未识别的信号');
+          assert.equal(await page.locator('#signalHint').isVisible(), true);
+          assert.equal(await page.evaluate(() => getComputedStyle($('signalHint')).pointerEvents), 'none');
+          await page.mouse.click(glow.x + glow.width / 2, glow.y + glow.height / 2);
+          assert.equal(await page.evaluate(() => !signalscope.active), true);
+          const shownAt = Date.now();
+          await page.waitForTimeout(5400);
+          assert.equal(await page.locator('#echo').isVisible(), true);
+          assert.equal(await page.locator('#signalHint').isVisible(), true);
+          await page.waitForFunction(() => $('echo').hidden && $('signalHint').hidden, null, { timeout: 1800 });
+          assert(Date.now() - shownAt >= 5300 && Date.now() - shownAt < 7500, 'echo duration ' + (Date.now() - shownAt));
+          assert.equal(await page.evaluate(() => signalscope.available('sixth')), true);
+          // Reception continues at the old glow position after the visual disappears.
+          await page.click('#scope');
+          await page.waitForFunction(() => stems.length === 7 && audio.state === 'running', null, { timeout: 300000 });
+          await page.mouse.move(first[0], first[1]);
+          await page.waitForFunction(() => stems[5].gain.value > .4 && $('identified').textContent === '已识别的信号：所莱内姆', null, { timeout: 30000 });
+          assert.equal(await page.locator('#echo').isVisible(), false);
+          assert.equal(await page.locator('#signalHint').isVisible(), false);
+          await page.waitForFunction(() => localStorage.getItem('outerwilds.signalscope.discoveries')?.split(',').includes('sixth'), null, { timeout: 30000 });
+          await page.waitForTimeout(6300);
+          assert(await page.evaluate(() => sim.moon === 5 && stems[5].gain.value > .4 && $('echo').hidden));
+          // Discovered Solanum still gets a fresh glow each later arrival at the sixth location.
+          await blinkTo(false);
+          await page.waitForFunction(() => sim.moon !== 5 && !!byId.quantum && !!frozenKey, null, { timeout: 30000 });
+          const second = await point('quantum');
+          assert(Math.hypot(second[0] - first[0], second[1] - first[1]) > 20, 'moon should have moved');
+          await blinkTo(true);
+          await page.waitForFunction(() => !$('echo').hidden, null, { timeout: 30000 });
+          const later = await page.locator('#echo').boundingBox();
+          assert(Math.hypot(later.x + later.width / 2 - second[0], later.y + later.height / 2 - second[1]) < 1);
+          assert.equal(await page.locator('#signalHint').isVisible(), false, '已发现后再次到达只显示光晕、不显示文字');
+          const shownAgain = Date.now();
+          await page.waitForTimeout(5300);
+          assert.equal(await page.locator('#echo').isVisible(), true);
+          await page.waitForFunction(() => $('echo').hidden, null, { timeout: 1800 });
+          assert(Date.now() - shownAgain >= 5300 && Date.now() - shownAgain < 7500, 'second echo duration ' + (Date.now() - shownAgain));
+          // The invisible signal remains audible at the new echo location too.
+          await page.mouse.move(second[0], second[1]);
+          await page.waitForFunction(() => stems[5].gain.value > .4 && signalscope.available('sixth'), null, { timeout: 30000 });
+          await page.mouse.move(8, 8);
+          await page.waitForFunction(() => stems[5].gain.value < .001, null, { timeout: 30000 });
+          await page.click('#scope');
+          // Reset clears Solanum too; the next arrival shows the text hint again.
+          await page.click('#settings');
+          await page.waitForFunction(() => !$('options').hidden, null, { timeout: 30000 });
+          await page.click('#resetDiscoveries');
+          await page.click('#settings');
+          await page.waitForFunction(() => $('options').hidden, null, { timeout: 30000 });
+          assert.equal(await page.locator('#signalList .found').count(), 0);
+          assert.equal(await page.evaluate(() => localStorage.getItem('outerwilds.signalscope.discoveries')), null);
+          await blinkTo(false);
+          await page.waitForFunction(() => sim.moon !== 5 && !!byId.quantum && !!frozenKey, null, { timeout: 30000 });
+          await blinkTo(true);
+          await page.waitForSelector('#signalHint:not([hidden])');
+          assert.equal(await page.textContent('#signalHint'), '未识别的信号');
+          assertClean(state, base);
+          expectRequested(state, LOCAL_ASSETS);
+        } finally {
+          await audit.context.close().catch(() => {});
+        }
+      });
+
+      if (enabled('T')) await step('T. 太阳热浪与去聚焦暗化：早期太阳对流/边缘热浪（WebGL+软件）、聚焦 timber 时 brightness 全 1 且 #detail::before 仍有渐变', async () => {
+        const solar = await openPage(browser, { deviceScaleFactor: 1 });
+        try {
+          const page = solar.page;
+          const state = solar.state;
+          await page.goto(base + '/', { waitUntil: 'load' });
+          await ready(page);
+          const settleFocus = async id => {
+            await page.waitForFunction(id => sim.focus === id && blend > .999 && !!frozenKey, id, { timeout: 30000 });
+          };
+          const frame = async t => {
+            await page.evaluate(t => { sim.t = t; frozenKey = ''; }, t);
+            await page.waitForFunction(t => frozenKey.startsWith(t + '|'), t, { timeout: 30000 });
+          };
+          const diff = async other => page.evaluate(other => {
+            const { sx, sy, sr } = byId.sun, scale = dpr, now = ctx.getImageData(0, 0, screenMap.width, screenMap.height).data;
+            const old = window[other];
+            let surface = 0, rim = 0;
+            for (let i = 0; i < now.length; i += 4) {
+              const delta = Math.abs(now[i] - old[i]) + Math.abs(now[i + 1] - old[i + 1]) + Math.abs(now[i + 2] - old[i + 2]);
+              if (delta < 24) continue;
+              const px = i >> 2, x = px % screenMap.width, y = (px / screenMap.width) | 0;
+              const d = Math.hypot(x / scale - sx, y / scale - sy) / sr;
+              if (d < .72) surface++;
+              else if (d > 1.03 && d < 1.46) rim++;
+            }
+            return { surface, rim };
+          }, other);
+          await page.evaluate(() => {
+            sim.paused = true; sim.t = 300; reset(); pauseState(); setOption('autoHide', false); focusBody('sun');
+          });
+          await settleFocus('sun');
+          assert.equal(await page.evaluate(() => scene3D.accelerated), true, 'the hardware renderer should be active for the main sun study');
+          await page.evaluate(() => { window.__sunEarly = ctx.getImageData(0, 0, screenMap.width, screenMap.height).data; });
+          await frame(303.4);
+          const moving = await diff('__sunEarly');
+          assert(moving.surface > 1800, 'early convection should move visibly across the solar disc: ' + JSON.stringify(moving));
+          assert(moving.rim > 450, 'heat waves should keep rolling beyond the quiet limb: ' + JSON.stringify(moving));
+          await page.evaluate(() => { delete window.__sunEarly; });
+          // Staying close to one object must not turn the other bodies into scenery.
+          await page.evaluate(() => { focusBody('timber'); sim.t = 300; layout(); positionCamera(); draw(sim.t); });
+          const lighting = await page.evaluate(() => {
+            const brightness = bodies.filter(b => typeof b.brightness === 'number').map(b => [b.id, b.brightness]);
+            const veil = getComputedStyle(document.querySelector('#detail'), '::before').backgroundImage;
+            return { brightness, veil };
+          });
+          assert(lighting.brightness.length > 2, JSON.stringify(lighting));
+          assert(lighting.brightness.every(([, value]) => value === 1), 'non-focused bodies should stay undimmed: ' + JSON.stringify(lighting.brightness));
+          assert.match(lighting.veil, /gradient/, 'the dark backing behind the caption should remain');
+          // The fallback renderer shares the Canvas heat layer; confirm it too.
+          await page.addInitScript(() => {
+            const proto = HTMLCanvasElement.prototype, get = proto.getContext;
+            proto.getContext = function (id, ...args) { return id === 'webgl2' ? null : get.call(this, id, ...args); };
+          });
+          await page.reload();
+          await page.evaluate(() => {
+            sim.paused = true; sim.t = 300; reset(); pauseState(); setOption('autoHide', false); focusBody('sun');
+          });
+          await settleFocus('sun');
+          assert(await page.evaluate(() => !scene3D.accelerated), 'the software renderer should be active');
+          await page.evaluate(() => { window.__sunSoft = ctx.getImageData(0, 0, screenMap.width, screenMap.height).data; });
+          await frame(303.4);
+          const software = await diff('__sunSoft');
+          assert(software.surface > 1800, 'software sun should remain animated: ' + JSON.stringify(software));
+          assert(software.rim > 450, 'software hosts should receive the rolling heat layer: ' + JSON.stringify(software));
+          await page.evaluate(() => { delete window.__sunSoft; });
+          assertClean(state, base);
+          expectRequested(state, LOCAL_ASSETS);
+        } finally {
+          await solar.context.close().catch(() => {});
         }
       });
     }

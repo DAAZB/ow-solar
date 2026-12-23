@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const screenMap=$('scene'),ctx=screenMap.getContext('2d');
 const options={ language:'zh-CN',labels:true,orbits:true,poles:false,focusFront:false,realScale:true,inverted:true,orbitFocus:true,autoHide:true,hideMarks:false,level:30,scopeLevel:30,light:80 };
 const sim={ t:0, speed:1, paused:matchMedia('(prefers-reduced-motion: reduce)').matches, moon:3,
-  inspectScout:false, transparency:0, photo:false, followTower:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, skipped:false };
+  inspectScout:false, transparency:0, photo:false, inside:false, interior:false, focus:null, hover:null, quiet:false, fps:30, skipped:false };
 const homeView={ yaw:0,pitch:0,z:1,dx:0,dy:0,dz:0,shiftX:0,shiftY:0,perspective:0 };
 const view={...homeView};
 const goal={...view};
@@ -793,16 +793,15 @@ function drawSystem(c,t){
   const skyBasis=scene3D.basis(-view.yaw,elevation,vertical?-Math.PI/2:0);
   sky.paint($('stars'),W,H,dpr,scene3D.rotate(focusRotation,skyBasis),lens.cx,lens.cy,mix(.42*max(W,H),lens.focal,blend));
   sky.twinkle(c,t,options.light/100);
-  const ordered=sceneObjects(),focus=groupId(sim.focus);
+  const ordered=sceneObjects();
   c.save();
   if(!sim.inside&&!sim.inspectScout)lava(c);
   for(const b of ordered){
-    const keep=focus===b.id || (sim.focus==='stranger'&&b.id==='sun') ||
-      (sim.focus==='giant'&&b.id==='probe'&&t<10);
-    const adjacent=sim.focus==='probe'&&b.id==='giant'&&t<10;
-    c.globalAlpha=keep?1:1-blend*(adjacent?.38:.56);
+    // Focusing changes the camera, not the scene lighting. Keep surrounding
+    // bodies at full brightness; only the caption panel carries a dark veil.
+    c.globalAlpha=1;
     if(!sim.inspectScout&&b.visible)drawBody(c,b);
-    b.brightness=c.globalAlpha;
+    b.brightness=1;
   }
   c.restore();
   focusAxes.length=0;
@@ -833,7 +832,6 @@ function drawSystem(c,t){
     c.save();c.globalAlpha=byId.white.brightness||0;whiteFlash(c,byId.white);c.restore();
   }
   drawAxes(c);
-  if(!sim.quiet&&sim.followTower)markTower(c);
   const s=byId.stranger;
   if(s?.cloaked&&s.visible){
     c.save();c.beginPath();c.arc(byId.sun.sx,byId.sun.sy,byId.sun.sr,0,TAU);c.clip();

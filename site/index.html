@@ -79,7 +79,7 @@
       <button id="settings" aria-label="星图设置" data-en-label="Map settings" aria-expanded="false"><svg><use href="#gear"/></svg></button>
       <button id="full" aria-label="进入全屏"><svg><use href="#expand"/></svg></button>
     </nav>
-    <button id="signalHint" hidden><svg aria-hidden="true"><use href="#spyglass"/></svg><span data-en="Unidentified signal">未识别的信号</span><kbd>S</kbd></button>
+    <div id="signalHint" role="status" aria-live="polite" hidden data-en="Unidentified signal">未识别的信号</div>
     <div id="receiver" hidden>
       <svg id="reticle" viewBox="-40 -40 80 80" aria-hidden="true">
         <circle cx="0" cy="0" r="39"/>
@@ -177,7 +177,7 @@
     <button class="action" id="approach" hidden data-en="Move closer">靠近观察</button>
     <button class="action" id="interior" hidden>查看环内</button>
     <button class="action" id="inspectScout" hidden>查看探测器</button>
-    <div id="eventInfo" hidden><output id="eventText"></output><button class="action" id="eventJump" hidden></button><button class="action" id="towerJump" hidden data-en="Track tower">追踪高塔</button></div>
+    <div id="eventInfo" hidden><output id="eventText"></output><button class="action" id="eventJump" hidden></button></div>
     <small id="dragTip"><svg aria-hidden="true"><use href="#list"/></svg><span id="dragText">拖动环绕观察</span></small>
   </aside>
   <div id="toast" role="status"></div>

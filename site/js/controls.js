@@ -65,7 +65,7 @@ function leaveFocus(){
     returning={yaw:wrapAngle(inspect.yaw),pitch:wrapAngle(inspect.pitch),start:blend};
   }
   manualHide=false;
-  sim.focus=null;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
+  sim.focus=null;sim.inspectScout=sim.inside=sim.interior=false;
   inspect.yaw=inspect.pitch=0;inspect.zoom=1;
   // Preserve the original framing even after switching targets or
   // snapping to the eclipse. Take the shortest way back across a pole.
@@ -132,7 +132,7 @@ function focusBody(id,keepView=false){
   frozenKey='';returning=null;
   if(!(keepView&&options.orbitFocus)&&!(groupId(id)==='twins'&&groupId(sim.focus)==='twins'))inspect.yaw=inspect.pitch=0;
   inspect.zoom=1;
-  sim.focus=id;sim.inspectScout=sim.followTower=sim.inside=sim.interior=false;
+  sim.focus=id;sim.inspectScout=sim.inside=sim.interior=false;
   if(id==='stranger'){
     goal.yaw=strangerYaw;goal.pitch=Math.asin(strangerTilt)-Math.asin(base);
     view.yaw=goal.yaw+wrapAngle(view.yaw-goal.yaw);
@@ -141,7 +141,7 @@ function focusBody(id,keepView=false){
   showDetail();
 }
 function showDetail(){
-  const id=sim.focus,shadow=id==='stranger'&&!sim.inside;
+  const id=sim.focus,outside=id==='stranger'&&!sim.inside,shadow=outside&&!strangerKnown();
   const info=sim.inspectScout?scoutInfo:shadow?anomaly:twinInfo[id]||bodiesInfo[id];
   $('twinTarget').hidden=groupId(id)!=='twins';
   if(!$('twinTarget').hidden)$('twinTarget').querySelector('[value="'+id+'"]').checked=true;
@@ -152,10 +152,10 @@ function showDetail(){
   box.querySelector('.eyebrow').textContent=shadow?'DEEP SPACE':info[1].toUpperCase();
   box.querySelector('p').textContent=tr(info[2],info[3]);
   $('atmosphere').hidden=id!=='giant';
-  $('quantum').hidden=id!=='quantum';$('approach').hidden=!shadow;
+  $('quantum').hidden=id!=='quantum';$('approach').hidden=!outside;
   $('interior').hidden=!sim.inside||typeof proxyData==='undefined'||!scene3D.accelerated;
   $('interior').textContent=sim.interior?tr('查看外壳','View exterior'):tr('查看环内','View interior');
-  $('dragTip').hidden=shadow;
+  $('dragTip').hidden=outside;
   updateObservation();box.hidden=false;
 }
 // These are observations of the current loop. Jumping back must not roll
@@ -198,7 +198,6 @@ function updateObservation(){
     action=tr('重看清晨的闪光','Replay the flash');
   }else if(id==='deep'){
     text=tr('轨道角度 ','Orbital angle ')+deepDegrees(t).toFixed(1)+'°';
-    action=tr('查看异常影像','View anomaly');
   }else if(id==='brittle'||id==='white'){
     const white=id==='white';
     let count=0;
@@ -220,14 +219,11 @@ function updateObservation(){
   if(label.textContent!==text)label.textContent=text;
   jump.hidden=!action;
   if(jump.textContent!==action)jump.textContent=action;
-  $('towerJump').hidden=id!=='brittle'&&id!=='white';
 }
-function replay(tower){
+function replay(){
   const id=sim.focus;
-  if(id==='deep'){focusBody('stranger');return}
   if(!['probe','brittle','white','giant','comet','stranger'].includes(id))return;
   inspect.yaw=inspect.pitch=0;inspect.zoom=1;
-  sim.followTower=tower;
   if(id==='probe')sim.t=0;
   else if(id==='giant'){
     sim.t=cycle.islands[0].delay;
@@ -238,7 +234,7 @@ function replay(tower){
   }else if(id==='stranger'){
     sim.t=sim.interior||typeof proxyData==='undefined'||!scene3D.accelerated?schedule.dam-2:schedule.sails-2;
   }else{
-    const g=tower?cycle.events.find(g=>g.tower):nextFragment(id);
+    const g=nextFragment(id);
     sim.t=(id==='white'?g.arrival:g.hit)-2;
     if(id==='brittle'){
       const angles=surfaceAngles(id,g.hit);
@@ -248,6 +244,28 @@ function replay(tower){
     }
   }
   lastLayout=undefined;sim.paused=false;setSpeed(1);pauseState();wake();
+}
+const catalogEntries=new Map();
+function strangerKnown(){return signalscope.hasLocation('stranger')}
+function nameInfo(id){return id==='stranger'&&!strangerKnown()?anomaly:bodiesInfo[id]}
+function labelName(el,id,text){
+  el.textContent=text;
+  ctx.save();
+  ctx.font=(minor.has(id)?'500 ':'600 ')+'100px '+getComputedStyle(el).fontFamily;
+  el.widthEm=ctx.measureText(text).width/100+.07*text.length;
+  ctx.restore();
+}
+function syncDiscoveryState(){
+  const button=catalogEntries.get('stranger');
+  if(button){
+    button.querySelector('span').textContent=bodyName(bodiesInfo.stranger);
+    if(strangerKnown()){
+      if(!button.isConnected)$('entries').append(button);
+    }else button.remove();
+  }
+  const label=names.get('stranger');
+  if(label)labelName(label,'stranger',bodyName(nameInfo('stranger')));
+  if(sim.focus==='stranger')showDetail();
 }
 function catalog(){
   for(const key of Object.keys(bodiesInfo)){
@@ -264,7 +282,9 @@ function catalog(){
       circle(c,40,40,30,'#ffd384');circle(c,44,40,29,'#080d13');
     }else scene3D.draw(key,40,40,key==='white'||key==='comet'?22:31,key==='brittle'?.66:key==='sunstation'?1.43:0,.15,key==='probe'?.63:0);
     scene3D.end();
-    $('entries').append(button);
+    catalogEntries.set(key,button);
+    // The Stranger only appears here after it has been discovered in person.
+    if(key!=='stranger')$('entries').append(button);
   }
 }
 function timeString(sec){
@@ -312,12 +332,11 @@ function setupEvents(){
   $('reset').onclick=reset;$('out').onclick=()=>zoomTo(goal.z/1.27);
   $('in').onclick=()=>zoomTo(goal.z*1.27);
   $('zoom').onclick=()=>{if(sim.focus)leaveFocus();else {zoomTo(1);goal.dx=goal.dy=0}};
-  $('eventJump').onclick=()=>replay(false);
-  $('towerJump').onclick=()=>replay(true);
+  $('eventJump').onclick=replay;
   $('run').onclick=()=>{sim.paused=!sim.paused;pauseState()};
   $('restart').onclick=()=>{restartLoop();sim.t=0;sim.paused=false;pauseState();toast(tr('新的循环开始了','A new loop begins'))};
   $('seek').oninput=e=>{
-    sim.followTower=false;lastLayout=undefined;sim.t=Number(e.target.value);
+    lastLayout=undefined;sim.t=Number(e.target.value);
     if(audio)finale.update(true);
   };
   for(const v of [.25,.5,1,2,5,10,30,60]){
@@ -330,6 +349,7 @@ function setupEvents(){
   $('twinTarget').onchange=e=>focusBody(e.target.value);
   $('approach').onclick=()=>{
     sim.inside=true;
+    signalscope.discoverLocation('stranger');
     showDetail();
   };
   $('interior').onclick=()=>{
@@ -358,11 +378,10 @@ function setupEvents(){
   };
   document.addEventListener('fullscreenchange',fullLabel);
   $('scope').onclick=signalscope.toggle;
-  $('signalHint').onclick=signalscope.toggle;
   $('ensemble').onclick=signalscope.toggleEnsemble;
   $('resetDiscoveries').onclick=()=>{
     signalscope.resetDiscoveries();
-    toast(tr('已重置信号发现进度','Signal discovery progress reset'));
+    toast(tr('已重置发现进度','Discovery progress reset'));
   };
   $('sound').onclick=()=>setSound(!soundOn);
   for(const id of Object.keys(options)){
@@ -593,15 +612,11 @@ function applyLanguage(){
   for(const update of translations)update();
   overviewLabel=screenMap.getAttribute('aria-label');
   for(const [id,el] of names){
-    el.textContent=bodyName(id==='stranger'?anomaly:bodiesInfo[id]);
-    ctx.save();
-    ctx.font=(minor.has(id)?'500 ':'600 ')+'100px '+getComputedStyle(el).fontFamily;
-    el.widthEm=ctx.measureText(el.textContent).width/100+.07*el.textContent.length;
-    ctx.restore();
+    labelName(el,id,bodyName(nameInfo(id)));
   }
   for(const button of $('entries').children){
     const id=button.dataset.id;
-    button.querySelector('span').textContent=id==='stranger'?tr('深空信号','Deep Space Signal'):bodyName(bodiesInfo[id]);
+    button.querySelector('span').textContent=bodyName(bodiesInfo[id]);
   }
   optionLabels();pauseState();fullLabel();soundLabel();photoLabel();updateTime(true);
   signalscope.showUnlock();
@@ -661,9 +676,6 @@ function render(now){
   }
   if(audio)finale.update();
   if(sim.moon===0&&sim.t>=900&&!sim.photo)stepMoon();
-  if(sim.followTower&&sim.focus==='brittle'&&sim.t>=cycle.events.find(g=>g.tower).arrival){
-    focusBody('white');sim.followTower=true;
-  }
   const k=1-Math.exp(-dt*(drag?23:7));
   for(const key in view)view[key]=abs(view[key]-goal[key])<.00001?goal[key]:mix(view[key],goal[key],k);
   const target=sim.focus?1:0;
